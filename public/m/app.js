@@ -643,7 +643,7 @@ async function auth(kind, q) {
 ${login ? "" : `<label class="f"><span>Full name</span><input name="name" autocomplete="name" required></label>`}
 <label class="f"><span>Email</span><input name="email" type="email" autocomplete="email" inputmode="email" required></label>
 ${login ? "" : `<label class="f"><span>Phone (M-Pesa number)</span><input name="phone" type="tel" autocomplete="tel" placeholder="07XX XXX XXX" required></label>
-<label class="f"><span>I am</span><select name="role"><option value="tenant">Looking for a home</option><option value="landlord">A landlord or owner</option><option value="agent">An estate agent</option><option value="mover">A moving company</option></select></label>`}
+<fieldset class="rolef"><span>I am (tick all that apply)</span>${[["tenant", "Looking for a home"], ["landlord", "A landlord or owner"], ["host", "A BnB host"], ["agent", "An estate agent"], ["mover", "A moving company"]].map(([v, t], i) => `<label class="chk"><input type="checkbox" name="roles" value="${v}"${i ? "" : " checked"}> <span>${t}</span></label>`).join("")}</fieldset>`}
 <label class="f"><span>Password</span><input name="password" type="password" autocomplete="${login ? "current-password" : "new-password"}" minlength="8" required>${login ? "" : "<small>At least 8 characters.</small>"}</label>
 ${login ? "" : `<label class="chk"><input type="checkbox" id="terms"> <span>I agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy notice</a>.</span></label>`}
 <button class="btn wide" id="ab">${login ? "Sign in" : "Create account"}</button>

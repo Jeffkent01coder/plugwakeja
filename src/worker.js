@@ -15,6 +15,7 @@ import * as J from "./jobs.js";
 import * as T from "./tenant.js";
 import * as IB from "./inbox.js";
 import { serveVideo } from "./video.js";
+import { switchRole } from "./roles.js";
 export { Database } from "./db.js";
 
 const notFound = (c) => html(page({ title: "Page not found", user: c.user, noindex: true,
@@ -166,6 +167,7 @@ async function route(c, path) {
   if (path === "/logout" && M === "POST") return A.logout(c);
   if (path === "/account") return A.account(c);
   if (path === "/profile" && M === "POST") return A.profileSave(c);
+  if (path === "/switch-role" && M === "POST") return switchRole(c);
   if (path === "/post") return M === "POST" ? A.postSave(c) : A.postForm(c);
   if (path === "/listing-action" && M === "POST") return A.listingAction(c);
   if (path === "/enquire" && M === "POST") return A.enquire(c);

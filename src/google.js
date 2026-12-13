@@ -1,3 +1,4 @@
+import { ROLE_INFO, cleanRoles, primaryRole, roleChecks, rolesOf, setRoles } from "./roles.js";
 // Sign in with Google (OpenID Connect, authorisation-code flow). Switched on only when the
 // GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets are set. The Google ID token comes straight from
 // Google's token endpoint over TLS with our client secret, so its claims are trusted after checking
@@ -74,7 +75,7 @@ export async function googleCallback(c) {
   if (!u) {
     isNew = true;
     const name = String(claims.name || email.split("@")[0]).slice(0, 80);
-    u = { id: (await db.run("INSERT INTO users (name,email,phone,role,pass,created) VALUES (?,?,?,?,?,?)", name, email, null, "tenant", "!google", Date.now())).id, phone: null };
+    u = { id: (await db.run("INSERT INTO users (name,email,phone,role,roles,pass,created) VALUES (?,?,?,?,?,?,?)", name, email, null, "tenant", "tenant", "!google", Date.now())).id, phone: null };
     send(c, { to: email, from: "hello", subject: "Welcome to Plug wa Keja", title: "Your account is ready", lines: [`Hello ${name.split(" ")[0]}, you signed up with Google.`, "You can now save homes, message listers and post your own property.", "Before you pay anyone, check their number on Mulika Mwizi."], cta: ["Find a home", "/houses-for-rent/"] });
   }
   let next = safeNext(decodeURIComponent(nextEnc || ""));
@@ -110,12 +111,20 @@ export async function addPhone(c) {
   if (c.req.method === "POST") {
     const f = await c.req.formData();
     const phone = cleanPhone(f.get("phone"));
-    if (phone) { await db.run("UPDATE users SET phone=? WHERE id=?", phone, user.id); return redirect(next); }
+    // New Google accounts also choose their roles here (Google sign-up skips the role picker).
+    const roles = cleanRoles(f.getAll("roles"));
+    if (phone) {
+      await db.run("UPDATE users SET phone=? WHERE id=?", phone, user.id);
+      if (roles.length) await setRoles(db, user, roles);
+      const start = roles.length && next === "/account" ? ROLE_INFO[primaryRole(roles)].start : "";
+      return redirect(start || next);
+    }
     err = "Please enter a Kenyan mobile number, for example 0712 345 678.";
   }
   const body = `<div class="wrap narrow"><h1>${c.url.searchParams.get("new") ? "Welcome to Plug wa Keja" : "Add your phone number"}</h1>
 <p class="muted">Listers and agents reply to you by phone or WhatsApp. Your number is only shown to people you contact, never publicly.</p>
 ${err ? `<p class="note note-warn">${esc(err)}</p>` : ""}<form method="post" class="form">${field("Phone (M-Pesa number)", `<input name="phone" type="tel" autocomplete="tel" placeholder="07XX XXX XXX" required>`)}
+${c.url.searchParams.get("new") ? `<p><b>What brings you to Plug wa Keja?</b> Tick all that apply. You can add more later.</p>${roleChecks(rolesOf(user))}` : ""}
 <button class="btn btn-sun wide">Continue</button></form><p class="small"><a href="${esc(next)}">Skip for now</a></p></div>`;
   return html(page({ title: "Add your phone number", body, user, noindex: true }), err ? 400 : 200);
 }

@@ -1,3 +1,4 @@
+import { activeRole } from "./roles.js";
 // The argument is a trusted SQL column expression or placeholder.
 export const identityCheckSQL = (account) => `EXISTS (SELECT 1 FROM users checked LEFT JOIN agents agent_check ON agent_check.user_id=checked.id WHERE checked.id=${account} AND checked.banned=0 AND (checked.kyc_status='approved' OR agent_check.kyc_status='approved'))`;
 export const identityBadge = '<span class="agent-verified">✓ Identity verified</span>';
@@ -72,8 +73,12 @@ export function page({ title, desc = "Find verified houses, apartments, bedsitte
   // Keep titles within what search results show (about 65 characters): drop the brand suffix when needed.
   const t = !title ? `${SITE.brand}: Houses & Apartments for Rent and Sale in Kenya` : (title.length + SITE.brand.length + 3 <= 65 ? `${title} | ${SITE.brand}` : title.length <= 70 ? title : title.slice(0, 67).replace(/\s+\S*$/, "") + "…");
   if (!head.includes("application/ld+json") && canonical && !noindex) head += `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "WebPage", name: title || SITE.full, description: desc, url: (origin || SITE.origin) + canonical, isPartOf: { "@type": "WebSite", name: SITE.brand, url: SITE.origin }, inLanguage: "en-KE" }).replace(/</g, "\\u003c")}</script>`;
+  // Signed-in menu follows the role the user is acting as (see roles.js).
+  const act = user ? activeRole(user) : "";
+  const roleLink = { agent: `<a href="/agents/jobs">Jobs</a>`, host: `<a href="/account#listings">My BnBs</a>`, landlord: `<a href="/account#listings">My listings</a>`,
+    mover: `<a href="/movers/requests">Moving requests</a>`, tenant: `<a href="/account#saved">Saved</a>` }[act] || "";
   const nav = user
-    ? `${user.role === "agent" ? `<a href="/agents/jobs">Jobs</a>` : ""}<a href="/inbox" class="nav-inbox">Inbox${user.unread ? `<span class="badge">${user.unread}</span>` : ""}</a><a href="/account">My account</a>${user.admin ? `<a href="/admin">Admin</a>` : ""}<a class="btn btn-sun" href="/post">Post a property</a>`
+    ? `${roleLink}<a href="/inbox" class="nav-inbox">Inbox${user.unread ? `<span class="badge">${user.unread}</span>` : ""}</a><a href="/account">My account</a>${user.admin ? `<a href="/admin">Admin</a>` : ""}${act === "host" ? `<a class="btn btn-sun" href="/post?deal=stay">Post a BnB</a>` : `<a class="btn btn-sun" href="/post">Post a property</a>`}`
     : `<a href="/login">Sign in</a><a class="btn btn-sun" href="/post">Post a property</a>`;
   const tabbar = `<nav class="tabbar" aria-label="Quick links"><a href="/">${ICON.home}<span>Home</span></a><a href="/houses-for-rent/">${ICON.search}<span>Search</span></a><a class="tab-post" href="/post">${ICON.plus}<span>Post</span></a><a href="${user ? "/account#saved" : "/login?next=/account%23saved"}">${ICON.heart}<span>Saved</span></a><a href="${user ? "/account" : "/login"}">${ICON.user}<span>${user ? "Account" : "Sign in"}</span></a></nav>`;
   return `<!doctype html><html lang="en-KE" class="__PAL__" data-theme="__THEME__"><head><meta charset="utf-8">

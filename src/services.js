@@ -1,3 +1,4 @@
+import { addRoles } from "./roles.js";
 import { identityCheckSQL, identityBadge } from "./ui.js";
 // Hire-an-agent and verified movers.
 import { page, esc, kes, ago, field, opts, empty, plural, card } from "./ui.js";
@@ -70,6 +71,7 @@ export async function agentJoin(c) {
     if (cur) await db.run("UPDATE agents SET earb=?, areas=?, bio=?, office=?, kra=?, status=CASE WHEN earb<>? THEN 'pending' ELSE status END WHERE user_id=?", earb, JSON.stringify(areas), bio, office, kra || null, earb, user.id);
     else await db.run("INSERT INTO agents (user_id,earb,areas,bio,office,kra,created) VALUES (?,?,?,?,?,?,?)", user.id, earb, JSON.stringify(areas), bio, office, kra || null, Date.now());
     await db.run("UPDATE users SET role='agent', earb=?, company=? WHERE id=?", earb, company || null, user.id);
+    await addRoles(db, user, ["agent"]);
     return msg(c, "Application received", cur?.status === "approved" ? "Your profile has been updated." : "Thank you. We will check it against the EARB register or the national register and let you know, usually within one working day.", `<a class="btn btn-sun" href="/agents/jobs">Go to my jobs and verification</a>`);
   }
   const body = `<div class="wrap narrow-l"><h1>Join as a verified agent</h1>
@@ -206,6 +208,7 @@ export async function moverJoin(c) {
     if (cur) await db.run("UPDATE movers SET company=?,kra=?,areas=?,bio=?,insured=?,vehicles=? WHERE user_id=?", ...v, user.id);
     else await db.run("INSERT INTO movers (company,kra,areas,bio,insured,vehicles,user_id,created) VALUES (?,?,?,?,?,?,?,?)", ...v, user.id, Date.now());
     await db.run("UPDATE users SET role='mover', company=? WHERE id=?", g("company", 100), user.id);
+    await addRoles(db, user, ["mover"]);
     return msg(c, "Application received", cur?.status === "approved" ? "Your profile has been updated." : "Thank you. We will check your details and may call you for documents.", `<a class="btn" href="/account">Go to my account</a>`);
   }
   const body = `<div class="wrap narrow-l"><h1>Join as a verified mover</h1><p class="lead">See moving requests from people in your towns and send quotes. Free while we launch.</p>

@@ -1,3 +1,4 @@
+import { activeRole, rolesOf } from "./roles.js";
 import { identityCheckSQL } from "./ui.js";
 import { identityApproved, PUBLIC_STAY } from "./stays.js";
 // Mobile app (Android) for Plug wa Keja. Same Worker, same database, same accounts as the website.
@@ -129,7 +130,7 @@ async function me(c) {
   ]);
   return json1({
     google: googleOn(c.env), push: pushOn(c.env), unread: await IB.unreadCount(db, user.id),
-    user: { name: user.name, first: String(user.name || "").split(" ")[0], email: user.email, role: user.role, admin: !!user.admin, verified: !!identity?.approved },
+    user: { name: user.name, first: String(user.name || "").split(" ")[0], email: user.email, role: activeRole(user), roles: rolesOf(user), admin: !!user.admin, verified: !!identity?.approved },
     saved: saved.map(card), mine: mine.map((l) => ({ ...card(l), status: l.status, note: l.note, views: l.views })),
     inbox: inbox.map((e) => ({ id: e.id, listing: e.lid, title: e.title, from: String(e.name || "").split(" ")[0], message: e.message, created: e.created, unread: !e.seen })),
     sent: sent.map((e) => ({ id: e.id, listing: e.lid, title: e.title, message: e.message, created: e.created })),

@@ -78,7 +78,14 @@ export class Database extends DurableObject {
       for (const s of SCHEMA) this.sql.exec(s);
       for (const a of ["ALTER TABLE users ADD COLUMN kyc_session TEXT", "ALTER TABLE users ADD COLUMN kyc_status TEXT", "ALTER TABLE users ADD COLUMN kyc_at INTEGER", "ALTER TABLE scam_reports ADD COLUMN title TEXT", "ALTER TABLE scam_reports ADD COLUMN anon INTEGER DEFAULT 1", "ALTER TABLE scam_reports ADD COLUMN metoo INTEGER DEFAULT 0", "ALTER TABLE listings ADD COLUMN viewing_fee INTEGER", "ALTER TABLE users ADD COLUMN kind TEXT", "ALTER TABLE users ADD COLUMN looking TEXT", "ALTER TABLE listings ADD COLUMN deposit INTEGER", "ALTER TABLE agents ADD COLUMN kyc_status TEXT", "ALTER TABLE agents ADD COLUMN kyc_session TEXT", "ALTER TABLE agents ADD COLUMN kyc_at INTEGER", "ALTER TABLE agents ADD COLUMN founding INTEGER DEFAULT 0", "ALTER TABLE agents ADD COLUMN member_until INTEGER", "ALTER TABLE agents ADD COLUMN kra TEXT", "ALTER TABLE listings ADD COLUMN want_agent INTEGER DEFAULT 0", "ALTER TABLE listings ADD COLUMN agent_id INTEGER", "ALTER TABLE listings ADD COLUMN extras TEXT", "ALTER TABLE listings ADD COLUMN alerted INTEGER DEFAULT 0"])
         try { this.sql.exec(a); } catch {}
-      const n = this.sql.exec("SELECT COUNT(*) AS n FROM locations").one().n;
+      // Several roles per account (see roles.js). Fill in older accounts once: their sign-up role, plus
+      // host if they have a BnB listing and landlord if they have posted a home to rent or sell themselves.
+      try { this.sql.exec("ALTER TABLE users ADD COLUMN roles TEXT"); } catch {}
+      this.sql.exec(`UPDATE users SET roles = COALESCE(NULLIF(role,''),'tenant')
+        || CASE WHEN COALESCE(role,'')<>'host' AND EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal='stay') THEN ',host' ELSE '' END
+        || CASE WHEN COALESCE(role,'') NOT IN ('landlord','agent') AND EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal<>'stay' AND l.lister IN ('owner','caretaker','tenant')) THEN ',landlord' ELSE '' END
+        WHERE roles IS NULL OR roles=''`);
+      const n =this.sql.exec("SELECT COUNT(*) AS n FROM locations").one().n;
       if (!n) for (const r of locationRows())
         this.sql.exec("INSERT OR IGNORE INTO locations (slug,name,town,town_slug,county,lat,lng,level) VALUES (?,?,?,?,?,?,?,?)",
           r.slug, r.name, r.town, r.town_slug, r.county, r.lat, r.lng, r.level);

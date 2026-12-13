@@ -1,3 +1,4 @@
+import { ROLE_INFO, cleanRoles, primaryRole, roleChecks, rolesOf, activeRole, hasRole, addRoles, setRoles } from "./roles.js";
 import { identityApproved, PUBLIC_STAY } from "./stays.js";
 // Sign up, sign in, account dashboard, posting and managing listings, enquiries.
 import { page, esc, kes, ago, listingUrl, field, opts, empty, TYPES, TYPE_ONE, AMENITIES, LISTER } from "./ui.js";
@@ -10,40 +11,36 @@ import { alertsSection, viewingsSection, notifyMatches } from "./tenant.js";
 import { startChat } from "./inbox.js";
 import { checkVideo, saveVideo, deleteVideo, videoFor, VIDEO_SECONDS, VIDEO_MAX } from "./video.js";
 
-const ROLES = [["tenant", "Looking for a home"], ["landlord", "Landlord or owner"], ["agent", "Estate agent"], ["mover", "Moving company"]];
 const DAY = 86400000;
 
 const KINDS = [["owner", "I own the property"], ["caretaker", "I am the caretaker"], ["tenant", "I am the tenant moving out"]];
-const CHOICES = [
-  ["tenant", "I am looking for a home", "Search, save homes and book viewings."],
-  ["landlord", "I have a home to list", "Owners, caretakers and tenants moving out. Listing is free."],
-  ["agent", "I am an estate agent", "Get verified, list homes and receive client requests."],
-  ["mover", "I run a moving company", "Get verified and quote on moving requests."],
-];
-const HEAD = { tenant: "Find your next home", landlord: "List your home for free", agent: "Join as a verified agent", mover: "Join as a verified mover" };
-const LEAD = { tenant: "A free account lets you save homes, message listers and book viewings.", landlord: "Create your account, then post your home in four short steps. We check every listing before it goes live.",
-  agent: "Create your account, then send your agent details for review. Verified agents get a badge and client requests.", mover: "Create your account, then send your company details for review. Verified movers receive quote requests." };
 
 function signupBody(c, err, v, next) {
-  const role = ROLES.some(([r]) => r === (v.role || c.url.searchParams.get("role"))) ? v.role || c.url.searchParams.get("role") : "";
+  const qs = c.url.searchParams;
+  const roles = cleanRoles(v.roles || [...qs.getAll("roles"), ...qs.getAll("role")]);
   const q = next ? "&next=" + encodeURIComponent(next) : "";
-  if (!role) return `<div class="wrap narrow-l"><h1>Create your free account</h1><p class="lead">What brings you to Plug wa Keja?</p>
-<div class="choose">${CHOICES.map(([r, t, d]) => `<a href="/signup?role=${r}${q}"><b>${t}</b><span>${d}</span></a>`).join("")}</div>
+  // Step 1: pick every role that fits. People often rent, own and host at the same time.
+  if (!roles.length) return `<div class="wrap narrow-l"><h1>Create your free account</h1><p class="lead">What brings you to Plug wa Keja? Tick all that apply. You can add more later.</p>
+${err ? `<p class="note note-warn">${esc(err)}</p>` : ""}
+<form method="get" action="/signup">${next ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}${roleChecks(cleanRoles(qs.getAll("pick")))}
+<button class="btn btn-sun wide">Continue</button></form>
 <p>Already have an account? <a href="/login">Sign in</a></p></div>`;
-  const extra = role === "tenant" ? `<fieldset><legend>What are you looking for? (optional)</legend>
+  const role = primaryRole(roles), has = (r) => roles.includes(r);
+  const extra = (has("tenant") ? `<fieldset><legend>What are you looking for? (optional)</legend>
 ${field("Estate or town", `<input name="where" placeholder="e.g. Kilimani" value="${esc(v.where || "")}">`)}
 <div class="f2">${field("Rent or buy", `<select name="deal">${opts([["rent", "Rent"], ["sale", "Buy"]], v.deal || "rent")}</select>`)}
-${field("Max budget (KES)", `<input name="budget" inputmode="numeric" value="${esc(v.budget || "")}">`)}</div></fieldset>`
-    : role === "landlord" ? field("Which describes you?", `<select name="kind">${opts(KINDS, v.kind || "owner")}</select>`, "Caretakers and tenants moving out can have one live listing at a time.") : "";
-  const steps = { landlord: ["Create account", "Post your home", "We review it"], agent: ["Create account", "Agent details", "We verify you"], mover: ["Create account", "Company details", "We verify you"] }[role];
-  return `<div class="wrap narrow"><p class="small"><a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">‹ I am something else</a></p>
-<h1>${HEAD[role]}</h1><p class="muted">${LEAD[role]}</p>
+${field("Max budget (KES)", `<input name="budget" inputmode="numeric" value="${esc(v.budget || "")}">`)}</div></fieldset>` : "")
+    + (has("landlord") ? field("Which describes you as a lister?", `<select name="kind">${opts(KINDS, v.kind || "owner")}</select>`, "Caretakers and tenants moving out can have one live listing at a time.") : "");
+  const { head, lead, steps } = ROLE_INFO[role];
+  const back = "/signup?" + new URLSearchParams([...roles.map((r) => ["pick", r]), ...(next ? [["next", next]] : [])]);
+  return `<div class="wrap narrow"><p class="small">Joining as <b>${roles.map((r) => ROLE_INFO[r].label).join(" · ")}</b> · <a href="${esc(back)}">Change</a></p>
+<h1>${head}</h1><p class="muted">${lead}</p>
 ${steps ? `<ol class="ob-steps">${steps.map((t, i) => `<li${i ? "" : ' class="on"'}>${t}</li>`).join("")}</ol>` : ""}
 ${err ? `<p class="note note-warn">${esc(err)}</p>` : ""}
-<form method="post" action="/signup" class="form"><input type="hidden" name="next" value="${next}"><input type="hidden" name="role" value="${role}">
+<form method="post" action="/signup" class="form"><input type="hidden" name="next" value="${next}">${roles.map((r) => `<input type="hidden" name="roles" value="${r}">`).join("")}
 ${field("Full name", `<input name="name" required autocomplete="name" value="${esc(v.name || "")}">`)}
 ${field("Email", `<input name="email" type="email" required autocomplete="email" value="${esc(v.email || "")}">`)}
-${field("Phone (M-Pesa number)", `<input name="phone" type="tel" required placeholder="07XX XXX XXX" autocomplete="tel" value="${esc(v.phone || "")}">`, role === "tenant" ? "Shared only with listers you message." : "Shown only to signed-in users who open your listings.")}
+${field("Phone (M-Pesa number)", `<input name="phone" type="tel" required placeholder="07XX XXX XXX" autocomplete="tel" value="${esc(v.phone || "")}">`, roles.length === 1 && has("tenant") ? "Shared only with listers you message." : "Shown only to signed-in users who open your listings.")}
 ${extra}
 ${field("Password", `<input name="password" type="password" minlength="8" required autocomplete="new-password">`, "At least 8 characters.")}
 <label class="chk"><input type="checkbox" required> I agree to the <a href="/terms" target="_blank">terms</a> and <a href="/privacy" target="_blank">privacy notice</a>.</label>
@@ -79,24 +76,31 @@ export async function login(c) {
 export async function signup(c) {
   if (c.req.method === "GET") return html(authPage(c, "signup"));
   const f = await c.req.formData();
-  const v = Object.fromEntries(["name", "email", "phone", "role", "next", "kind", "where", "deal", "budget"].map((k) => [k, String(f.get(k) || "").trim()]));
+  const v = Object.fromEntries(["name", "email", "phone", "next", "kind", "where", "deal", "budget"].map((k) => [k, String(f.get(k) || "").trim()]));
+  // "role" is the single choice older app versions send.
+  v.roles = cleanRoles([...f.getAll("roles"), ...f.getAll("role")]);
+  if (!v.roles.length) v.roles = ["tenant"];
   const email = cleanEmail(v.email), phone = cleanPhone(v.phone), pw = String(f.get("password") || "");
   const err = !v.name || v.name.length > 80 ? "Please enter your name." : !email ? "Please enter a valid email." : !phone ? "Please enter a valid Kenyan phone number, e.g. 0712 345 678." : pw.length < 8 ? "Password must be at least 8 characters." : "";
   if (err) return html(authPage(c, "signup", err, v), 400);
   if (await c.db.one("SELECT id FROM users WHERE email=?", email)) return html(authPage(c, "signup", "An account with this email already exists. Sign in instead.", v), 400);
-  const role = ROLES.some(([r]) => r === v.role) ? v.role : "tenant";
-  const kind = role === "landlord" && KINDS.some(([k]) => k === v.kind) ? v.kind : null;
+  const roles = v.roles, role = primaryRole(roles);
+  const kind = roles.includes("landlord") && KINDS.some(([k]) => k === v.kind) ? v.kind : null;
   const budget = parseInt(v.budget.replace(/\D/g, "")) || 0, deal = v.deal === "sale" ? "sale" : "rent";
-  const looking = role === "tenant" && (v.where || budget) ? JSON.stringify({ where: v.where.slice(0, 60), deal, budget }) : null;
-  const { id } = await c.db.run("INSERT INTO users (name,email,phone,role,pass,created,kind,looking) VALUES (?,?,?,?,?,?,?,?)", v.name, email, phone, role, await hashPass(pw), Date.now(), kind, looking);
+  const looking = roles.includes("tenant") && (v.where || budget) ? JSON.stringify({ where: v.where.slice(0, 60), deal, budget }) : null;
+  const { id } = await c.db.run("INSERT INTO users (name,email,phone,role,roles,pass,created,kind,looking) VALUES (?,?,?,?,?,?,?,?,?)", v.name, email, phone, role, roles.join(","), await hashPass(pw), Date.now(), kind, looking);
   const first = v.name.split(" ")[0];
+  const welcome = {
+    tenant: { lines: ["Your account is ready. You can now save homes, message listers and book viewings.", "Before you pay anyone, check their number on Mulika Mwizi."], cta: ["Browse homes", "/houses-for-rent/"] },
+    landlord: { lines: ["Your account is ready. Post your home in four short steps: photos, the basics, the details, then a final check.", "Listing is free, and we review every listing before it goes live."], cta: ["Post your home", "/post"] },
+    agent: { lines: ["Your account is ready. Next, send your agent details so we can verify you.", "Verified agents get a badge on their listings and receive client requests."], cta: ["Send agent details", "/agents/join"] },
+    mover: { lines: ["Your account is ready. Next, send your company details so we can verify you.", "Verified movers receive quote requests from people who are moving."], cta: ["Send company details", "/movers/join"] },
+    host: { lines: ["Your account is ready. Post your BnB, then complete a quick ID check with your national ID or passport and a selfie.", "Your place goes live once the ID check passes and our team has reviewed it."], cta: ["Post your BnB", "/post?deal=stay"] } }[role];
+  const also = roles.filter((r) => r !== role && r !== "tenant").map((r) => ROLE_INFO[r].label);
   send(c, { to: email, from: "hello", subject: "Welcome to Plug wa Keja", title: `Karibu, ${first}`,
-    ...({ tenant: { lines: ["Your account is ready. You can now save homes, message listers and book viewings.", "Before you pay anyone, check their number on Mulika Mwizi."], cta: ["Browse homes", "/houses-for-rent/"] },
-      landlord: { lines: ["Your account is ready. Post your home in four short steps: photos, the basics, the details, then a final check.", "Listing is free, and we review every listing before it goes live."], cta: ["Post your home", "/post"] },
-      agent: { lines: ["Your account is ready. Next, send your agent details so we can verify you.", "Verified agents get a badge on their listings and receive client requests."], cta: ["Send agent details", "/agents/join"] },
-      mover: { lines: ["Your account is ready. Next, send your company details so we can verify you.", "Verified movers receive quote requests from people who are moving."], cta: ["Send company details", "/movers/join"] } }[role]) });
+    ...welcome, lines: [...welcome.lines, ...(also.length ? [`You also joined as ${also.join(" and ")}. Your account page lists the next step for each.`] : [])] });
   const search = looking ? `/search?deal=${deal}${v.where ? "&loc=" + encodeURIComponent(v.where) : ""}${budget ? "&max=" + budget : ""}` : "";
-  const next = v.next ? safeNext(v.next) : role === "agent" ? "/agents/join" : role === "mover" ? "/movers/join" : role === "landlord" ? "/post" : search || "/houses-for-rent/";
+  const next = v.next ? safeNext(v.next) : ROLE_INFO[role].start || search || "/houses-for-rent/";
   return redirect(next, { "set-cookie": await startSession(c.db, id, c.secure) });
 }
 
@@ -117,6 +121,8 @@ export async function postForm(c, err = "", v = null) {
     if (!l || (l.user_id !== user.id && !user.admin)) return redirect("/account");
     l.amen = JSON.parse(l.amenities || "[]");
   }
+  // A new listing starts on the kind that fits: ?deal= from a link, or BnB when acting as a host.
+  if (!editId && !v) { const d = c.url.searchParams.get("deal"); l.deal = ["rent", "sale", "stay"].includes(d) ? d : activeRole(user) === "host" ? "stay" : "rent"; }
   if (editId) photos = await db.all("SELECT id FROM photos WHERE listing_id=? ORDER BY ord", editId);
   const video = editId ? await videoFor(db, editId) : null;
   const locs = await db.all("SELECT id,name,town,level,lat,lng FROM locations WHERE hidden=0 ORDER BY town, level DESC, name");
@@ -126,7 +132,8 @@ export async function postForm(c, err = "", v = null) {
     lg += `<option value="${o.id}" data-lat="${o.lat}" data-lng="${o.lng}"${+l.location_id === o.id ? " selected" : ""}>${o.level === "town" ? esc(o.name) + " (other area)" : esc(o.name)}</option>`;
   }
   lg += "</optgroup>";
-  const defLister = l.lister || (user.role === "agent" ? "agent" : user.kind === "caretaker" ? "caretaker" : user.role === "tenant" || user.kind === "tenant" ? "tenant" : "owner");
+  const act = activeRole(user);
+  const defLister = l.lister || (act === "agent" ? "agent" : user.kind === "caretaker" ? "caretaker" : user.kind === "tenant" || (act === "tenant" && !hasRole(user, "landlord") && !hasRole(user, "host")) ? "tenant" : "owner");
   const amen = l.amen || [];
   const xs = l.extras && typeof l.extras === "object" ? l.extras : (() => { try { return JSON.parse(l.extras || "{}") || {}; } catch { return {}; } })();
   const stepped = !editId && !err;
@@ -233,6 +240,8 @@ export async function postSave(c) {
   // Short-stay hosts must pass the ID check before their place can go live.
   const hostCheck = v.deal === "stay" && !await identityApproved(db, old?.user_id || user.id);
   if (v.lister === "agent" && v.earb) await db.run("UPDATE users SET earb=? WHERE id=?", v.earb, user.id);
+  // Posting makes the role real: a BnB makes you a host, your own home to rent or sell makes you a landlord.
+  if (!old || old.user_id === user.id) await addRoles(db, user, [v.deal === "stay" ? "host" : ["owner", "caretaker"].includes(v.lister) ? "landlord" : ""]);
 
   // Duplicate photo check
   const hashes = await Promise.all(files.map(async (x) => sha256(await x.arrayBuffer())));
@@ -331,6 +340,13 @@ export async function profileSave(c) {
   const { db, user } = c;
   if (!user) return redirect("/login");
   const f = await c.req.formData();
+  if (f.get("act") === "roles") {
+    const before = rolesOf(user), after = await setRoles(db, user, f.getAll("roles"));
+    // A newly added role that needs a setup step goes straight to it.
+    const added = after.filter((r) => !before.includes(r) && ROLE_INFO[r].start);
+    if (added.length) await db.run("UPDATE users SET role=? WHERE id=?", added[0], user.id);
+    return redirect(added.length ? ROLE_INFO[added[0]].start : "/account?saved=roles#profile");
+  }
   if (f.get("act") === "delete") {
     if (String(f.get("confirm")) !== "DELETE") return redirect("/account?err=confirm#profile");
     const ids = (await db.all("SELECT id FROM listings WHERE user_id=?", user.id)).map((r) => r.id);
@@ -350,6 +366,15 @@ export async function profileSave(c) {
 }
 
 // ---------- Dashboard ----------
+// Put the account page's sections in the order of the tabs for the role the user is acting as.
+function orderSections(body, order) {
+  const re = /<section id="([a-z]+)"[\s\S]*?<\/section>/g, found = [...body.matchAll(re)];
+  if (found.length < 2) return body;
+  const first = found[0].index, last = found.at(-1).index + found.at(-1)[0].length;
+  const rank = (id) => { const i = order.indexOf(id); return i < 0 ? 99 : i; };
+  const sorted = [...found].sort((a, b) => rank(a[1]) - rank(b[1])).map((m) => m[0]);
+  return body.slice(0, first) + sorted.join("\n") + body.slice(last);
+}
 export async function account(c) {
   const { db, user } = c;
   if (!user) return redirect("/login?next=/account");
@@ -365,22 +390,38 @@ export async function account(c) {
   const agent = await db.one("SELECT status FROM agents WHERE user_id=?", user.id);
   const mover = await db.one("SELECT status FROM movers WHERE user_id=?", user.id);
   const posted = c.url.searchParams.get("posted");
-  const lister = mine.length > 0 || ["landlord", "agent"].includes(user.role);
+  const roles = rolesOf(user), act = activeRole(user);
+  const lister = mine.length > 0 || roles.some((r) => ["landlord", "agent", "host"].includes(r));
   const live = mine.filter((l) => l.status === "live" && l.expires >= now).length, waiting = mine.filter((l) => l.status === "pending").length, views = mine.reduce((a, l) => a + (l.views || 0), 0);
   const soon = mine.filter((l) => l.status === "live" && l.expires >= now && l.expires - now < 7 * DAY).length;
-  const todo = user.role === "agent" && !agent ? `Next step: <a href="/agents/join">send your agent details</a> so we can verify you.`
-    : agent && user.role === "agent" ? `Your agent jobs, identity check and membership are on the <a href="/agents/jobs">jobs page</a>.`
-    : user.role === "mover" && !mover ? `Next step: <a href="/movers/join">send your company details</a> so we can verify you.`
-    : user.role === "landlord" && !mine.length ? `Next step: <a href="/post">post your first home</a>. It takes four short steps.`
+  // Setup still to do, for every role the user holds (not only the one they are acting as).
+  const hostOk = roles.includes("host") && await identityApproved(db, user.id);
+  const setup = [
+    roles.includes("agent") && !agent && `<a href="/agents/join">Send your agent details</a> so we can verify you.`,
+    roles.includes("host") && !mine.some((l) => l.deal === "stay") && `<a href="/post?deal=stay">Post your first BnB</a>.`,
+    roles.includes("host") && !hostOk && `<a href="/host/verify">Complete the host ID check</a>. BnBs go live only after it passes.`,
+    roles.includes("landlord") && !mine.some((l) => l.deal !== "stay") && `<a href="/post">Post your first home</a>. It takes four short steps.`,
+    roles.includes("mover") && !mover && `<a href="/movers/join">Send your company details</a> so we can verify you.`,
+  ].filter(Boolean);
+  const todo = act === "agent" && agent ? `Your agent jobs, identity check and membership are on the <a href="/agents/jobs">jobs page</a>.`
     : vw.waiting ? `${vw.waiting === 1 ? "One viewing request is" : vw.waiting + " viewing requests are"} waiting for your reply. <a href="#viewings">Confirm or decline</a>.`
     : soon ? `${soon === 1 ? "One listing expires" : soon + " listings expire"} within 7 days. Tap “Still available” to keep ${soon === 1 ? "it" : "them"} live.` : "";
+  // In host view BnBs come first; in landlord view homes to rent or sell come first.
+  if (act === "host") mine.sort((a, b) => (b.deal === "stay") - (a.deal === "stay"));
+  else if (act === "landlord") mine.sort((a, b) => (a.deal === "stay") - (b.deal === "stay"));
+  const TABS = { tenant: ["saved", "alerts", "viewings", "messages", "requests", "listings", "profile"], landlord: ["listings", "viewings", "messages", "saved", "alerts", "requests", "profile"],
+    host: ["listings", "messages", "viewings", "saved", "alerts", "requests", "profile"], agent: ["listings", "requests", "viewings", "messages", "saved", "alerts", "profile"],
+    mover: ["requests", "messages", "saved", "alerts", "viewings", "listings", "profile"] };
+  const switcher = roles.length > 1 ? `<form method="post" action="/switch-role" class="role-switch"><span class="small muted">Viewing as</span>${roles.map((r) => `<button name="role" value="${r}" class="chip${r === act ? " on" : ""}"${r === act ? ' aria-pressed="true"' : ""}>${ROLE_INFO[r].label}</button>`).join("")}<a class="small" href="#profile">Add a role</a></form>` : "";
   const st = (l) => l.status === "live" && l.expires < now ? "Expired" : { live: "Live", pending: "Waiting for review", rejected: "Not approved", taken: "Let / sold" }[l.status] || l.status;
   const body = `<div class="wrap"><div class="acc-h"><h1>Hello, ${esc(user.name.split(" ")[0])}</h1><form method="post" action="/logout"><button class="btn btn-ghost">Sign out</button></form></div>
+${switcher}
 ${posted ? `<p class="note">Thank you! Your listing has been saved. ${mine.find((m) => m.id == posted)?.status === "live" ? "It is now live." : "Our team will review it shortly."}</p>` : ""}
 ${lister ? `<div class="acc-stats"><div><b>${live}</b><span>live ${live === 1 ? "listing" : "listings"}</span></div><div><b>${views}</b><span>views</span></div><div><b>${inbox.length}</b><span>messages</span></div><div><b>${waiting}</b><span>waiting for review</span></div></div>` : ""}
+${setup.length ? `<div class="note"><b>Finish setting up</b><ul class="setup">${setup.map((t) => `<li>${t}</li>`).join("")}</ul></div>` : ""}
 ${todo ? `<p class="note">${todo}</p>` : ""}
-<nav class="tabs">${(lister ? ["listings", "viewings", "messages", "saved", "alerts", "requests", "profile"] : ["saved", "alerts", "viewings", "requests", "messages", "listings", "profile"]).map((k) => `<a href="#${k}">${{ listings: "My listings", messages: `Messages${inbox.some((e) => !e.seen) ? " •" : ""}`, saved: "Saved", alerts: "Alerts", viewings: `Viewings${vw.waiting ? " •" : ""}`, requests: "Requests", profile: "Profile" }[k]}</a>`).join("")}</nav>
-<section id="listings" class="sec"><div class="sec-h"><h2>My listings</h2><a class="btn btn-sun" href="/post">Post a property</a></div>
+<nav class="tabs">${(TABS[act] || TABS.tenant).map((k) => `<a href="#${k}">${{ listings: "My listings", messages: `Messages${inbox.some((e) => !e.seen) ? " •" : ""}`, saved: "Saved", alerts: "Alerts", viewings: `Viewings${vw.waiting ? " •" : ""}`, requests: "Requests", profile: "Profile" }[k]}</a>`).join("")}</nav>
+<section id="listings" class="sec"><div class="sec-h"><h2>${act === "host" ? "My BnBs and listings" : "My listings"}</h2><a class="btn btn-sun" href="${act === "host" ? "/post?deal=stay" : "/post"}">${act === "host" ? "Post a BnB" : "Post a property"}</a></div>
 ${mine.length ? `<div class="rows">${mine.map((l) => `<div class="row">${l.cover ? `<img src="/photo/${l.cover}" alt="">` : `<div class="noimg sm"></div>`}
 <div class="row-b"><a href="${listingUrl(l)}"><b>${esc(l.title)}</b></a><span class="muted small">${kes(l.price)} · ${st(l)} · ${l.views} views · ${l.enq} messages${l.status === "live" ? ` · expires ${new Date(l.expires).toLocaleDateString("en-KE")}` : ""}</span>${l.note && l.status !== "live" ? `<span class="small warn-t">${esc(l.note)}</span>` : ""}${l.want_agent ? `<span class="small">${l.agent_name ? `Viewings handled by ${esc(l.agent_name)}` : l.status === "live" ? "Finding a verified agent for viewings" : "A verified agent is assigned once the listing is live"}</span>` : ""}</div>
 <form method="post" action="/listing-action" class="row-a"><input type="hidden" name="id" value="${l.id}">
@@ -403,7 +444,9 @@ ${user.role === "mover" || mover ? `<p><b>Mover:</b> ${mover ? esc(mover.status)
 <section id="profile" class="sec"><h2>Profile</h2>${c.url.searchParams.get("saved") ? `<p class="note">Saved.</p>` : ""}
 <form method="post" action="/profile" class="form narrow">${field("Name", `<input name="name" value="${esc(user.name)}">`)}${field("Phone", `<input name="phone" value="0${esc(String(user.phone).slice(3))}">`)}
 ${field("New password", `<input name="password" type="password" minlength="8" autocomplete="new-password">`, "Leave empty to keep your current password.")}<button class="btn">Save</button></form>
+<h3 id="roles">My roles</h3><p class="small muted">Tick everything you do on Plug wa Keja. Agents, movers and BnB hosts are verified before their work goes live.</p>
+<form method="post" action="/profile" class="form"><input type="hidden" name="act" value="roles">${roleChecks(roles)}<button class="btn">Save my roles</button></form>
 <details class="danger"><summary>Delete my account</summary><form method="post" action="/profile" class="form narrow"><input type="hidden" name="act" value="delete">
 ${field('Type "DELETE" to confirm', `<input name="confirm" autocomplete="off">`, "This removes your account, listings and photos for good.")}<button class="btn btn-ghost">Delete account</button></form></details></section></div>`;
-  return html(page({ title: "My account", body, user, noindex: true }));
+  return html(page({ title: "My account", body: orderSections(body, TABS[act] || TABS.tenant), user, noindex: true }));
 }
