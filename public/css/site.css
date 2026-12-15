@@ -1342,3 +1342,4 @@ body>.foot{flex-shrink:0}
 @keyframes pwk-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:2s}}
 .is-busy{cursor:progress;opacity:.85;pointer-events:none}
+.phone-short{max-width:460px}

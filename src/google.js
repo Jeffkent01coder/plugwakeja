@@ -122,10 +122,12 @@ export async function addPhone(c) {
     }
     err = "Please enter a 10-digit Kenyan mobile number, for example 0712 345 678.";
   }
-  const body = `<div class="wrap narrow"><h1>${c.url.searchParams.get("new") ? "Welcome to Plug wa Keja" : "Add your phone number"}</h1>
+  // A new Google account also picks its roles here: it gets the same wide column as the sign-up page, so the role cards are not squeezed.
+  const isNew = !!c.url.searchParams.get("new");
+  const body = `<div class="wrap ${isNew ? "narrow-l" : "narrow"}"><h1>${isNew ? "Welcome to Plug wa Keja" : "Add your phone number"}</h1>
 <p class="muted">Listers and agents reply to you by phone or WhatsApp. Your number is only shown to people you contact, never publicly.</p>
-${err ? `<p class="note note-warn">${esc(err)}</p>` : ""}<form method="post" class="form">${field("Phone (M-Pesa number)", `<input name="phone" type="tel" autocomplete="tel" placeholder="07XX XXX XXX" required>`)}
-${c.url.searchParams.get("new") ? `<p><b>What brings you to Plug wa Keja?</b> Tick all that apply. You can add more later.</p>${roleChecks(rolesOf(user))}` : ""}
+${err ? `<p class="note note-warn">${esc(err)}</p>` : ""}<form method="post" class="form"><div class="${isNew ? "phone-short" : ""}">${field("Phone (M-Pesa number)", `<input name="phone" type="tel" autocomplete="tel" placeholder="07XX XXX XXX" required>`)}</div>
+${isNew ? `<p><b>What brings you to Plug wa Keja?</b> Tick all that apply. You can add more later.</p>${roleChecks(rolesOf(user))}` : ""}
 <button class="btn btn-sun wide">Continue</button></form><p class="small"><a href="${esc(next)}">Skip for now</a></p></div>`;
   return html(page({ title: "Add your phone number", body, user, noindex: true }), err ? 400 : 200);
 }

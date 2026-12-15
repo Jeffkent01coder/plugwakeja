@@ -110,7 +110,7 @@ ${canonical ? `<link rel="canonical" href="${origin}${canonical}">` : ""}${noind
 <meta name="theme-color" content="#102A43"><link rel="icon" href="/img/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/img/favicon-64.png" type="image/png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 __FONTS__
-<link rel="stylesheet" href="/css/site.css?v=54"><link rel="stylesheet" href="/css/premium.css?v=39">${head}</head><body><a class="skip-link" href="#main-content">Skip to main content</a>
+<link rel="stylesheet" href="/css/site.css?v=55"><link rel="stylesheet" href="/css/premium.css?v=39">${head}</head><body><a class="skip-link" href="#main-content">Skip to main content</a>
 <div class="apptop no-app" id="apptop"><a href="${SITE.play}&referrer=utm_source%3Dsite%26utm_medium%3Dtopbar"><img src="/img/app-icon-192.png" alt="" width="20" height="20"><span class="at-long"><b>New:</b> the Plug wa Keja app is free on Google Play</span><span class="at-short">Free Plug wa Keja app</span><u>Get the app</u></a><button type="button" aria-label="Close" id="apptop-x">×</button></div>
 <script>try{var b=document.getElementById("apptop"),c=window.Capacitor;if((c&&c.isNativePlatform&&c.isNativePlatform())||matchMedia("(display-mode: standalone)").matches||location.pathname==="/app"||Date.now()-(+localStorage.getItem("pk_apptop")||0)<12096e5)b.hidden=true}catch(e){}</script>
 <header class="top${canonical === "/" ? " market-header" : ""}"><div class="wrap top-in">
