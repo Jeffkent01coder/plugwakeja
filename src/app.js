@@ -1,5 +1,9 @@
+import { activeRole, rolesOf } from "./roles.js";
 import { identityCheckSQL } from "./ui.js";
 import { identityApproved, PUBLIC_STAY } from "./stays.js";
+import { canPost, roleState } from "./apply.js";
+import * as NT from "./notify.js";
+import { ROLE_INFO, cleanRoles } from "./roles.js";
 // Mobile app (Android) for Plug wa Keja. Same Worker, same database, same accounts as the website.
 // The app's screens live at /m/ (a small single-page app in public/m/), and read data from /m/api/*.
 // Everything that changes data (sign in, save, message, report, post) goes through the website's own
@@ -117,20 +121,59 @@ async function locations(c) {
   return json1({ items: rows, types: TYPES.map(([s, pl, one]) => ({ s, pl, one })), amenities: AMENITIES }, { "cache-control": "public, max-age=3600" });
 }
 
+// What a saved home really costs, the same sums as the website's Saved section.
+function savedCost(l) {
+  let x = {}; try { x = JSON.parse(l.extras || "{}") || {}; } catch {}
+  const n = (v) => Math.max(0, Math.round(+v || 0));
+  if (l.deal === "rent") {
+    const parts = [["Water", n(x.water)], ["Garbage", n(x.garbage)], ["Service charge", n(x.service)]].filter(([, v]) => v > 0);
+    const extra = parts.reduce((a, [, v]) => a + v, 0), month = l.price + extra, dep = n(l.deposit);
+    return { kind: "rent", rent: l.price, parts, month, dep, movein: month + dep * l.price, sort: month };
+  }
+  if (l.deal === "stay") { const nights = n(x.min_nights) || 1; return { kind: "stay", night: l.price, nights, total: l.price * nights, sort: l.price }; }
+  return { kind: "sale", price: l.price, sort: l.price };
+}
+
 async function me(c) {
   const { db, user } = c;
   if (!user) return json1({ user: null, google: googleOn(c.env), push: pushOn(c.env) }, NO_STORE);
   const [saved, mine, inbox, sent, identity] = await Promise.all([
-    db.all(`SELECT ${CARD} FROM favourites f JOIN listings l ON l.id=f.listing_id JOIN locations loc ON loc.id=l.location_id JOIN users u ON u.id=COALESCE(l.agent_id,l.user_id) WHERE f.user_id=? AND ${PUBLIC_STAY} ORDER BY l.created DESC`, user.id),
+    db.all(`SELECT ${CARD}, l.extras, l.deposit, l.status, l.expires FROM favourites f JOIN listings l ON l.id=f.listing_id JOIN locations loc ON loc.id=l.location_id JOIN users u ON u.id=COALESCE(l.agent_id,l.user_id) WHERE f.user_id=? AND ${PUBLIC_STAY} ORDER BY l.created DESC`, user.id),
     db.all(`SELECT ${CARD}, l.status, l.note, l.views FROM listings l JOIN locations loc ON loc.id=l.location_id JOIN users u ON u.id=l.user_id WHERE l.user_id=? ORDER BY l.created DESC`, user.id),
     db.all("SELECT e.id, e.message, e.created, e.seen, l.id AS lid, l.title, u.name FROM enquiries e JOIN listings l ON l.id=e.listing_id JOIN users u ON u.id=e.from_user WHERE e.to_user=? ORDER BY e.id DESC LIMIT 50", user.id),
     db.all("SELECT e.id, e.message, e.created, l.id AS lid, l.title FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.from_user=? ORDER BY e.id DESC LIMIT 50", user.id),
     db.one(`SELECT ${identityCheckSQL("?")} AS approved`, user.id),
   ]);
+  // Account overview: alerts, viewings and the setup still to do for each role (as on the website).
+  const now = Date.now(), today = new Date(now + 3 * 3600000).toISOString().slice(0, 10), roles = rolesOf(user);
+  const [alerts, vIn, vOut, agent, mover] = await Promise.all([
+    db.one("SELECT COUNT(*) AS n FROM saved_searches WHERE user_id=?", user.id),
+    db.all("SELECT v.status, v.day, l.title FROM viewings v JOIN listings l ON l.id=v.listing_id WHERE v.to_user=? AND v.day>=? AND v.status IN ('requested','confirmed') ORDER BY v.day", user.id, today),
+    db.all("SELECT v.status, v.day, l.title FROM viewings v JOIN listings l ON l.id=v.listing_id WHERE v.user_id=? AND v.day>=? ORDER BY v.day LIMIT 30", user.id, today),
+    db.one("SELECT status FROM agents WHERE user_id=?", user.id), db.one("SELECT status FROM movers WHERE user_id=?", user.id),
+  ]);
+  const hostOk = roles.includes("host") && await identityApproved(db, user.id);
+  const rs = await roleState(db, user), wants = cleanRoles((await db.one("SELECT wants FROM users WHERE id=?", user.id))?.wants);
+  const apply = ["landlord", "host", "agent", "mover"].filter((r) => wants.includes(r) || ["pending", "rejected"].includes(rs[r].state)).map((r) => {
+    const s = rs[r].state, label = ROLE_INFO[r].label.toLowerCase().replace("bnb", "BnB"), href = ["landlord", "host"].includes(r) ? `/apply?role=${r}` : ROLE_INFO[r].start;
+    return s === "none" ? { text: `Apply to join as ${label}`, href } : s === "pending" ? { text: `Your ${label} application is being reviewed`, href } : s === "rejected" ? { text: `Your ${label} application was not approved. See why`, href } : null;
+  }).filter(Boolean);
+  const setup = [...apply,
+    roles.includes("agent") && !agent && { text: "Send your agent details so we can verify you", href: "/agents/join" },
+    roles.includes("host") && !mine.some((l) => l.deal === "stay") && { text: "Post your first BnB", href: "/m/post" },
+    roles.includes("host") && !hostOk && { text: "Complete the host ID check. BnBs go live only after it passes", href: "/host/verify" },
+    roles.includes("landlord") && !mine.some((l) => l.deal !== "stay") && { text: "Post your first home. It takes four short steps", href: "/m/post" },
+    roles.includes("mover") && !mover && { text: "Send your company details so we can verify you", href: "/movers/join" },
+  ].filter(Boolean);
+  const next = [...vIn, ...vOut].filter((v) => v.status === "confirmed").sort((a, b) => (a.day > b.day ? 1 : -1))[0];
   return json1({
-    google: googleOn(c.env), push: pushOn(c.env), unread: await IB.unreadCount(db, user.id),
-    user: { name: user.name, first: String(user.name || "").split(" ")[0], email: user.email, role: user.role, admin: !!user.admin, verified: !!identity?.approved },
-    saved: saved.map(card), mine: mine.map((l) => ({ ...card(l), status: l.status, note: l.note, views: l.views })),
+    google: googleOn(c.env), push: pushOn(c.env), unread: await IB.unreadCount(db, user.id), notes: await NT.unseenCount(db, user.id),
+    user: { name: user.name, first: String(user.name || "").split(" ")[0], email: user.email, phone: user.phone ? "0" + String(user.phone).slice(3) : "", role: activeRole(user), roles, admin: !!user.admin, verified: !!identity?.approved },
+    alerts: alerts?.n || 0, setup,
+    canPost: { home: canPost(user, "rent"), stay: canPost(user, "stay"), agent: canPost(user, "rent", "agent") },
+    roleState: Object.fromEntries(Object.entries(rs).map(([k, v]) => [k, v.state])),
+    viewings: { count: vIn.length + vOut.length, waiting: vIn.filter((v) => v.status === "requested").length, next: next ? { title: next.title, day: next.day } : null },
+    saved: saved.map((l) => ({ ...card(l), cost: savedCost(l), gone: l.status !== "live" || l.expires < now, taken: l.status === "taken" })), mine: mine.map((l) => ({ ...card(l), status: l.status, note: l.note, views: l.views })),
     inbox: inbox.map((e) => ({ id: e.id, listing: e.lid, title: e.title, from: String(e.name || "").split(" ")[0], message: e.message, created: e.created, unread: !e.seen })),
     sent: sent.map((e) => ({ id: e.id, listing: e.lid, title: e.title, message: e.message, created: e.created })),
   }, NO_STORE);
@@ -158,6 +201,7 @@ export async function app(c, path) {
   if (path === "/m/api/search") return search(c);
   if (path === "/m/api/locations") return locations(c);
   if (path === "/m/api/me") return me(c);
+  if (path === "/m/api/notifications") return NT.notificationsApi(c);
   if (path === "/m/api/cards") return cards(c);
   if (path === "/m/api/push-token") return saveToken(c);
   let x;

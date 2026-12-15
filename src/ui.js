@@ -1,3 +1,4 @@
+import { activeRole } from "./roles.js";
 // The argument is a trusted SQL column expression or placeholder.
 export const identityCheckSQL = (account) => `EXISTS (SELECT 1 FROM users checked LEFT JOIN agents agent_check ON agent_check.user_id=checked.id WHERE checked.id=${account} AND checked.banned=0 AND (checked.kyc_status='approved' OR agent_check.kyc_status='approved'))`;
 export const identityBadge = '<span class="agent-verified">✓ Identity verified</span>';
@@ -67,15 +68,40 @@ export const ICON = {
 const LOGO = `<img class="logo-full" src="/img/logo.svg" alt="Plug wa Keja – House Hunting Kenya" width="845" height="250">`;
 const LOGO_DARK = `<img class="logo-full" src="/img/logo-dark.svg" alt="Plug wa Keja – House Hunting Kenya" width="845" height="250" loading="lazy">`;
 
+// Signed-in profile menu: a circle with the user's initials that opens their account links.
+export function initials(name = "") {
+  const w = String(name).trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] || "?") + (w.length > 1 ? w.at(-1)[0] : "")).toUpperCase();
+}
+// Bell for account updates (notifications.js), with a red counter. Two copies: one in the desktop nav, one beside the phone menu button.
+const count = (n) => (n > 99 ? "99+" : String(n));
+function bell(user, where) {
+  const n = user.notes || 0;
+  return `<a class="bell bell-${where}" href="/notifications" aria-label="Notifications${n ? `, ${n} new` : ""}">${ICON.bell}${n ? `<span class="bell-n" aria-hidden="true">${count(n)}</span>` : ""}</a>`;
+}
+function meMenu(user, act) {
+  const roleName = { tenant: "Looking for a home", landlord: "Landlord", host: "BnB host", agent: "Agent", mover: "Mover" }[act] || "";
+  const n = user.unread ? `<span class="me-n">${user.unread > 99 ? "99+" : user.unread}</span>` : "";
+  const lists = act === "host" ? "My BnBs" : "My listings";
+  return `<div class="me" id="me"><button type="button" class="me-btn" aria-haspopup="true" aria-expanded="false" aria-controls="me-menu" aria-label="Your account${user.unread ? `, ${user.unread} unread messages` : ""}" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o)"><span class="me-av" aria-hidden="true">${esc(initials(user.name))}${user.unread ? '<i class="me-dot"></i>' : ""}</span><svg class="me-car" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<div class="me-menu" id="me-menu"><div class="me-who"><span class="me-av lg" aria-hidden="true">${esc(initials(user.name))}</span><span><b>${esc(user.name)}</b><small>${esc(user.email || "")}</small>${roleName ? `<small class="me-role">${roleName}</small>` : ""}</span></div>
+<a href="/account">My account</a><a href="/account#saved">Saved homes</a><a href="/inbox">Messages${n}</a><a href="/notifications">Notifications${user.notes ? `<span class="me-n">${count(user.notes)}</span>` : ""}</a><a href="/account#viewings">Viewings</a><a href="/account#listings">${lists}</a><a href="/account#profile">Profile and password</a>${user.admin ? `<a href="/admin">Admin</a>` : ""}
+<form method="post" action="/logout"><button class="me-out">Sign out</button></form></div></div>`;
+}
+
 export function page({ title, desc = "Find verified houses, apartments, bedsitters and land for rent and sale across Kenya. Owners and registered agents, checked.", body, user, canonical, noindex, head = "", origin = "", ogType = "website", ogImage = "" }) {
   origin = origin || SITE.origin;
   // Keep titles within what search results show (about 65 characters): drop the brand suffix when needed.
   const t = !title ? `${SITE.brand}: Houses & Apartments for Rent and Sale in Kenya` : (title.length + SITE.brand.length + 3 <= 65 ? `${title} | ${SITE.brand}` : title.length <= 70 ? title : title.slice(0, 67).replace(/\s+\S*$/, "") + "…");
   if (!head.includes("application/ld+json") && canonical && !noindex) head += `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "WebPage", name: title || SITE.full, description: desc, url: (origin || SITE.origin) + canonical, isPartOf: { "@type": "WebSite", name: SITE.brand, url: SITE.origin }, inLanguage: "en-KE" }).replace(/</g, "\\u003c")}</script>`;
+  // Signed-in menu follows the role the user is acting as (see roles.js).
+  const act = user ? activeRole(user) : "";
+  const roleLink = { agent: `<a href="/agents/jobs">Jobs</a>`, host: `<a href="/account#listings">My BnBs</a>`, landlord: `<a href="/account#listings">My listings</a>`,
+    mover: `<a href="/movers/requests">Moving requests</a>`, tenant: `<a href="/account#saved">Saved</a>` }[act] || "";
   const nav = user
-    ? `${user.role === "agent" ? `<a href="/agents/jobs">Jobs</a>` : ""}<a href="/inbox" class="nav-inbox">Inbox${user.unread ? `<span class="badge">${user.unread}</span>` : ""}</a><a href="/account">My account</a>${user.admin ? `<a href="/admin">Admin</a>` : ""}<a class="btn btn-sun" href="/post">Post a property</a>`
+    ? `${roleLink}${act === "host" ? `<a class="btn btn-sun" href="/post?deal=stay">Post a BnB</a>` : `<a class="btn btn-sun" href="/post">Post a property</a>`}${bell(user, "d")}${meMenu(user, act)}`
     : `<a href="/login">Sign in</a><a class="btn btn-sun" href="/post">Post a property</a>`;
-  const tabbar = `<nav class="tabbar" aria-label="Quick links"><a href="/">${ICON.home}<span>Home</span></a><a href="/houses-for-rent/">${ICON.search}<span>Search</span></a><a class="tab-post" href="/post">${ICON.plus}<span>Post</span></a><a href="${user ? "/account#saved" : "/login?next=/account%23saved"}">${ICON.heart}<span>Saved</span></a><a href="${user ? "/account" : "/login"}">${ICON.user}<span>${user ? "Account" : "Sign in"}</span></a></nav>`;
+  const tabbar = `<nav class="tabbar" aria-label="Quick links"><a href="/">${ICON.home}<span>Home</span></a><a href="/houses-for-rent/">${ICON.search}<span>Search</span></a><a class="tab-post" href="/post">${ICON.plus}<span>Post</span></a><a href="${user ? "/account#saved" : "/login?next=/account%23saved"}">${ICON.heart}<span>Saved</span></a><a href="${user ? "/account" : "/login"}">${ICON.user}${user && (user.unread || user.notes) ? `<span class="tb-n" aria-label="${(user.unread || 0) + (user.notes || 0)} new">${count((user.unread || 0) + (user.notes || 0))}</span>` : ""}<span>${user ? "Account" : "Sign in"}</span></a></nav>`;
   return `<!doctype html><html lang="en-KE" class="__PAL__" data-theme="__THEME__"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(t)}</title><meta name="description" content="${esc(desc)}">
@@ -84,13 +110,13 @@ ${canonical ? `<link rel="canonical" href="${origin}${canonical}">` : ""}${noind
 <meta name="theme-color" content="#102A43"><link rel="icon" href="/img/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/img/favicon-64.png" type="image/png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 __FONTS__
-<link rel="stylesheet" href="/css/site.css?v=37"><link rel="stylesheet" href="/css/premium.css?v=39">${head}</head><body><a class="skip-link" href="#main-content">Skip to main content</a>
+<link rel="stylesheet" href="/css/site.css?v=53"><link rel="stylesheet" href="/css/premium.css?v=39">${head}</head><body><a class="skip-link" href="#main-content">Skip to main content</a>
 <div class="apptop no-app" id="apptop"><a href="${SITE.play}&referrer=utm_source%3Dsite%26utm_medium%3Dtopbar"><img src="/img/app-icon-192.png" alt="" width="20" height="20"><span class="at-long"><b>New:</b> the Plug wa Keja app is free on Google Play</span><span class="at-short">Free Plug wa Keja app</span><u>Get the app</u></a><button type="button" aria-label="Close" id="apptop-x">×</button></div>
 <script>try{var b=document.getElementById("apptop"),c=window.Capacitor;if((c&&c.isNativePlatform&&c.isNativePlatform())||matchMedia("(display-mode: standalone)").matches||location.pathname==="/app"||Date.now()-(+localStorage.getItem("pk_apptop")||0)<12096e5)b.hidden=true}catch(e){}</script>
 <header class="top${canonical === "/" ? " market-header" : ""}"><div class="wrap top-in">
 ${canonical === "/" ? `<div class="market-brand"><a class="brand" href="/" aria-label="Plug wa Keja home">${LOGO}</a><span class="market-tagline"><span class="market-kenya" aria-hidden="true"></span>Plugging Kenyans into better homes</span></div>` : `<a class="brand" href="/" aria-label="Plug wa Keja home">${LOGO}</a>`}
 <nav class="nav" id="nav"><a href="/houses-for-rent/">Rent</a><a href="/houses-for-sale/">Buy</a><a href="/short-stays/">BnBs</a><a href="/find-an-agent">Find an agent</a><a href="/movers/">Movers</a><a class="nav-check" href="/mulika-mwizi">${ICON.shield}Mulika Mwizi</a><a class="nav-more no-app" href="/app">Get the app</a><a class="nav-more" href="/budget-planner">Budget planner</a><a class="nav-more" href="/blog/">Guides</a>${nav}</nav>
-<button class="menu" type="button" aria-controls="nav" aria-label="Menu" aria-expanded="false" onclick="this.setAttribute('aria-expanded',document.getElementById('nav').classList.toggle('open'))"><span></span><span></span><span></span></button>
+${user ? bell(user, "m") : ""}<button class="menu" type="button" aria-controls="nav" aria-label="Menu" aria-expanded="false" onclick="this.setAttribute('aria-expanded',document.getElementById('nav').classList.toggle('open'))"><span></span><span></span><span></span></button>
 </div></header>
 <main id="main-content" tabindex="-1">${body}</main>
 __WA_FAB__${tabbar}
@@ -102,7 +128,7 @@ __WA_FAB__${tabbar}
 <div><h4>For professionals</h4><a href="/post">List a property</a><a href="/agents/join">Join as an agent</a><a href="/movers/join">Join as a mover</a></div>
 <div><h4>Company</h4><a href="/about">About</a><a href="/blog/">Blog</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/delete-account">Delete account</a><a class="no-app" href="/app">Get the Android app</a><a href="/contact">Contact us</a>__WA_FOOTER__<a href="mailto:${SITE.email}">${SITE.email}</a></div>
 </div><div class="wrap small">© ${new Date().getFullYear()} ${SITE.company}. ${SITE.full}.</div></footer>
-<script src="/js/app.js?v=33" defer></script></body></html>`;
+<script src="/js/app.js?v=39" defer></script></body></html>`;
 }
 
 export const THEMES = {

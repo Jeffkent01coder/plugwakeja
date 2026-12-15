@@ -15,6 +15,10 @@ import * as J from "./jobs.js";
 import * as T from "./tenant.js";
 import * as IB from "./inbox.js";
 import { serveVideo } from "./video.js";
+import { switchRole } from "./roles.js";
+import * as AP from "./apply.js";
+import * as RS from "./reset.js";
+import * as NT from "./notify.js";
 export { Database } from "./db.js";
 
 const notFound = (c) => html(page({ title: "Page not found", user: c.user, noindex: true,
@@ -61,7 +65,10 @@ export default {
     }
     if (req.method === "POST" && !sameOrigin(req)) return new Response("Bad origin", { status: 403 });
     c.user = await currentUser(req, db);
-    if (c.user && req.method === "GET" && !path.startsWith("/m/") && !/\.\w+$/.test(path)) c.user.unread = await IB.unreadCount(db, c.user.id).catch(() => 0);
+    if (c.user && req.method === "GET" && !path.startsWith("/m/") && !/\.\w+$/.test(path)) {
+      c.user.unread = await IB.unreadCount(db, c.user.id).catch(() => 0);
+      c.user.notes = await NT.unseenCount(db, c.user.id).catch(() => 0);
+    }
 
     let res;
     try { res = await route(c, path); } catch (e) {
@@ -102,6 +109,14 @@ export default {
     // Daily at 00:00 UTC (3 am Nairobi): encrypted full backup to separate storage.
     if (ev.cron === "0 0 * * *") {
       if (env.BACKUPS) ctx.waitUntil(db.backupNow({ kind: "daily" }).then((m) => console.log("backup ok", m.id, m.bytes)).catch((e) => console.error("backup failed", e.stack || e)));
+      // ID photos, selfies and proof documents are deleted 90 days after an application is decided (privacy notice);
+      // seen notifications go after 180 days.
+      const now = Date.now();
+      ctx.waitUntil(Promise.all([
+        db.run("DELETE FROM kyc_docs WHERE app_id IN (SELECT id FROM role_apps WHERE status<>'pending' AND decided IS NOT NULL AND decided<?)", now - 90 * 86400000),
+        db.run("DELETE FROM notifications WHERE seen=1 AND created<?", now - 180 * 86400000),
+        db.run("DELETE FROM password_resets WHERE expires<?", now - 86400000),
+      ]).catch((e) => console.error("clean-up failed", e.stack || e)));
       return;
     }
     ctx.waitUntil(J.advance({ env, ctx, db }).catch((e) => console.error("jobs advance", e.stack || e)));
@@ -163,9 +178,15 @@ async function route(c, path) {
   if (c.user && !c.user.phone && M === "POST" && ["/enquire", "/viewing", "/post"].includes(path)) return redirect(`/add-phone?next=${encodeURIComponent(new URL(c.req.headers.get("referer") || (path === "/post" ? "/post" : "/account"), c.url).pathname)}`);
   if (path === "/login") return A.login(c);
   if (path === "/signup") return A.signup(c);
+  if (path === "/forgot") return RS.forgot(c);
+  if (path === "/notifications") return NT.notificationsPage(c);
+  if (path === "/reset") return RS.reset(c);
   if (path === "/logout" && M === "POST") return A.logout(c);
   if (path === "/account") return A.account(c);
   if (path === "/profile" && M === "POST") return A.profileSave(c);
+  if (path === "/switch-role" && M === "POST") return switchRole(c);
+  if (path === "/apply") return AP.applyPage(c);
+  if ((x = m(/^\/kyc\/doc\/(\d+)$/))) return AP.kycDoc(c, +x[1]);
   if (path === "/post") return M === "POST" ? A.postSave(c) : A.postForm(c);
   if (path === "/listing-action" && M === "POST") return A.listingAction(c);
   if (path === "/enquire" && M === "POST") return A.enquire(c);

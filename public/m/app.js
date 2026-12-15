@@ -116,9 +116,18 @@ const locLabel = (v) => {
   const l = L.find((x) => x.slug === v);
   return l ? (l.level === "town" ? l.town : l.name) : "Area";
 };
+// Red counters: messages on the chat icon, account updates on the bell, and both together on the Account tab.
 function badge() {
-  const n = S.me?.unread ?? (S.me?.inbox || []).filter((m) => m.unread).length;
-  $$(".bell .dot").forEach((d) => { d.textContent = n; d.hidden = !n; });
+  const n = S.me?.unread ?? (S.me?.inbox || []).filter((m) => m.unread).length, notes = S.me?.notes || 0, cap = (x) => (x > 99 ? "99+" : x);
+  $$(".msgs .dot").forEach((d) => { d.textContent = cap(n); d.hidden = !n; });
+  $$(".bell .dot").forEach((d) => { d.textContent = cap(notes); d.hidden = !notes; });
+  const tab = $('.tabs a[data-tab="account"]');
+  if (tab) {
+    let b = $(".tn", tab);
+    if (!b) { b = document.createElement("b"); b.className = "tn"; tab.append(b); }
+    b.textContent = cap(n + notes); b.hidden = !(n + notes);
+    tab.setAttribute("aria-label", n + notes ? `Account, ${n + notes} new` : "Account");
+  }
 }
 
 // ---------- cards ----------
@@ -193,6 +202,7 @@ const routes = [
   [/^\/m\/inbox$/, inbox, "account"],
   [/^\/m\/inbox\/(\d+)$/, threadScreen, "account"],
   [/^\/m\/mine$/, mine, "account"],
+  [/^\/m\/notifications$/, notesScreen, "account"],
   [/^\/m\/recent$/, recentScreen, "account"],
   [/^\/m\/login$/, (m, q) => auth("login", q), "account"],
   [/^\/m\/signup$/, (m, q) => auth("signup", q), "account"],
@@ -218,6 +228,7 @@ async function render() {
   if (key && kept[key]) {
     current = kept[key]; current.el.hidden = false;
     current.onShow && current.onShow(q);
+    badge();
     const y = current.y || 0;
     scrollTo(0, y); requestAnimationFrame(() => scrollTo(0, y)); setTimeout(() => scrollY !== y && scrollTo(0, y), 60);
     return;
@@ -228,7 +239,7 @@ async function render() {
   current = { el, keep: !!key, y: 0 };
   if (key) kept[key] = current;
   scrollTo(0, 0);
-  try { await hit[1](m, q, el, current); } catch (e) { console.error(e); el.innerHTML = `<div class="empty">${ic("help")}<b>Something went wrong</b>Check your connection and try again.<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; }
+  try { await hit[1](m, q, el, current); badge(); } catch (e) { console.error(e); el.innerHTML = `<div class="empty">${ic("help")}<b>Something went wrong</b>Check your connection and try again.<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; }
 }
 let tabAt = 0;
 $(".tabs").addEventListener("pointerdown", (e) => {
@@ -340,24 +351,35 @@ ${s.deal === "stay" ? `<div class="f"><span>Guests</span>${pills("guests", [["",
 
 // ---------- screens ----------
 const top = (inner, lined) => `<header class="top${lined ? " lined" : ""}">${inner}</header>`;
-const bell = () => `<a class="ib bell" href="/m/inbox" aria-label="Messages">${ic("bell")}<span class="dot" hidden></span></a>`;
+const bell = () => `<span class="hdr-ic"><a class="ib msgs" href="/m/inbox" aria-label="Messages">${ic("msg")}<span class="dot" hidden></span></a><a class="ib bell" href="/m/notifications" aria-label="Notifications">${ic("bell")}<span class="dot" hidden></span></a></span>`;
 
 async function home(m, q, el, me) {
+  const d0 = ["rent", "sale", "stay"].includes(S.search.deal) ? S.search.deal : "rent";
   el.innerHTML = `${top(`<div class="market-app-brand"><img class="logo" src="/img/logo-coast.svg" alt="Plug wa Keja" width="102" height="30"><span class="market-tagline"><span class="market-kenya" aria-hidden="true"></span>Plugging Kenyans into better homes</span></div><span class="grow"></span>${bell()}`)}
-<div class="sbar"><a class="sbox" href="/m/search?focus=1">${ic("search")}<span>Search estate, town or property</span></a><button class="fbtn" id="hf" aria-label="Filters">${ic("filter")}</button></div>
-<div class="chips"><button class="chip" id="hloc">${ic("pin")}<span>${esc(locLabel(S.search.loc))}</span></button></div>
-<nav class="cats market-cats" aria-label="Categories">
-<a class="cat" href="/m/search?deal=rent&type=houses"><img src="/img/marketplace/rent.jpg" width="360" height="240" alt="" decoding="async"><span>Rent</span></a>
-<a class="cat" href="/m/search?deal=sale&type=houses"><img src="/img/marketplace/buy.jpg" width="360" height="240" alt="" decoding="async"><span>Buy</span></a>
-<a class="cat" href="/m/search?type=land"><img src="/img/marketplace/land.jpg" width="360" height="240" alt="" decoding="async"><span>Land</span></a>
-<a class="cat" href="/m/search?type=commercial"><img src="/img/marketplace/commercial.jpg" width="360" height="240" alt="" decoding="async"><span>Commercial</span></a>
-<a class="cat" href="/m/search?deal=stay"><img src="/img/marketplace/bnb.jpg" width="360" height="240" alt="" decoding="async"><span>BnB</span></a>
-<a class="cat" href="/find-an-agent"><img src="/img/marketplace/agents.jpg" width="360" height="240" alt="" decoding="async"><span>Agents</span></a>
-<a class="cat" href="/moving-request"><img src="/img/marketplace/movers.jpg" width="360" height="240" alt="" decoding="async"><span>Movers</span></a></nav>
+<section class="hx" aria-labelledby="hx-t"><h1 id="hx-t">Find your next home in Kenya, from people we have checked.</h1>
+<p class="hx-lead">Every listing is reviewed before it goes live, and rentals show water, garbage and service charge up front.</p>
+<div class="hx-card"><div class="hx-deal" role="radiogroup" aria-label="What are you looking for">${[["rent", "Rent"], ["sale", "Buy"], ["stay", "BnB stay"]].map(([v, t]) => `<button type="button" role="radio" data-deal="${v}" aria-checked="${v === d0}">${t}</button>`).join("")}</div>
+<button type="button" class="hx-f" id="hloc"><small>Where</small><span>${esc(locLabel(S.search.loc))}</span>${ic("pin")}</button>
+<label class="hx-f"><small id="hx-bl">${d0 === "stay" ? "Max per night (KES)" : d0 === "sale" ? "Max price (KES)" : "Max rent a month (KES)"}</small><input id="hmax" inputmode="numeric" placeholder="Any budget" value="${esc(S.search.max ? Number(S.search.max).toLocaleString("en-KE") : "")}"></label>
+<div class="hx-go"><button type="button" class="btn" id="hgo">${ic("search")}Search homes</button><button type="button" class="fbtn" id="hf" aria-label="More filters">${ic("filter")}</button></div></div>
+<p class="hx-pop"><span>Popular:</span>${[["kilimani", "Kilimani"], ["ruaka", "Ruaka"], ["westlands", "Westlands"], ["kitengela", "Kitengela"], ["nyali", "Nyali"]].map(([sl, t]) => `<button type="button" data-pop="${sl}">${t}</button>`).join("")}</p></section>
+<form class="hx-check" id="hck" action="/mulika-mwizi" method="get"><div><b>About to pay a deposit or viewing fee?</b><span>Check the number on Mulika Mwizi first.</span></div>
+<div class="hx-cf"><input name="check" type="tel" inputmode="tel" placeholder="0712 345 678" aria-label="Phone number to check" autocomplete="off"><button class="btn">Check</button></div></form>
+<ul class="hx-facts"><li>${ic("check")}<span><b>Every listing</b> reviewed before it goes live</span></li><li>${ic("shield")}<span><b>BnB hosts</b> pass an ID check</span></li><li>${ic("home")}<span><b>Free</b> to list your home</span></li></ul>
+<nav class="hx-also" aria-label="More on Plug wa Keja"><a href="/m/search?type=land">${ic("land")}Land</a><a href="/m/search?type=commercial">${ic("shop")}Offices and shops</a><a href="/find-an-agent">${ic("users")}Hire an agent</a><a href="/moving-request">${ic("truck")}Movers</a></nav>
 <div class="sec" id="rv" hidden><div class="sec-h"><h2>Recently viewed</h2><a href="/m/recent">See all</a></div><div class="hrow"></div></div>
 <div class="sec" id="latest"><div class="sec-h"><h2>Latest properties</h2><a href="/m/search">See all</a></div><div class="grid"></div><button class="more" hidden>Show more</button></div>`;
-  $("#hf", el).onclick = () => { loadLocs(); filterSheet(() => go("/m/search")); };
-  $("#hloc", el).onclick = async () => { await loadLocs(); locationSheet(S.search.loc, (v) => { setSearch({ loc: v }); go("/m/search"); }); };
+  let deal = d0;
+  const bl = { rent: "Max rent a month (KES)", sale: "Max price (KES)", stay: "Max per night (KES)" };
+  $$("[data-deal]", el).forEach((b) => b.onclick = () => { deal = b.dataset.deal; $$("[data-deal]", el).forEach((x) => x.setAttribute("aria-checked", x === b)); $("#hx-bl", el).textContent = bl[deal]; });
+  const maxIn = $("#hmax", el);
+  maxIn.oninput = () => { const v = maxIn.value.replace(/\D/g, "").slice(0, 10); maxIn.value = v ? Number(v).toLocaleString("en-KE") : ""; };
+  const search = (o = {}) => { setSearch(Object.assign({ deal, max: maxIn.value.replace(/\D/g, ""), type: deal === "stay" ? "" : (["land", "commercial", ""].includes(S.search.type) ? "houses" : S.search.type) }, o)); go("/m/search"); };
+  $("#hgo", el).onclick = () => search();
+  $$("[data-pop]", el).forEach((b) => b.onclick = () => search({ loc: b.dataset.pop }));
+  $("#hck", el).onsubmit = (e) => { const v = e.target.check.value.replace(/\D/g, ""); if (v.length < 9) { e.preventDefault(); toast("Type the full phone number, for example 0712 345 678."); } };
+  $("#hf", el).onclick = () => { loadLocs(); setSearch({ deal }); filterSheet(() => go("/m/search")); };
+  $("#hloc", el).onclick = async () => { await loadLocs(); locationSheet(S.search.loc, (v) => { setSearch({ loc: v }); $("#hloc span", el).textContent = locLabel(v); }); };
   const loc = () => qs({ loc: S.search.loc, sort: "new" });
   let lastLoc = S.search.loc;
   const f = feed($("#latest", el), loc);
@@ -528,10 +550,55 @@ async function needLogin(el, what) {
   return null;
 }
 
+// Saved: what each home really costs each month and to move in, so homes can be compared before booking a viewing.
+const num = (n) => Number(n || 0).toLocaleString("en-KE");
+function costHtml(x) {
+  const c = x.cost || {};
+  if (c.kind === "rent") {
+    const extra = c.month - c.rent;
+    return `<div class="sv-bar" aria-hidden="true"><i class="r" style="flex:${c.rent}"></i>${extra ? `<i class="x" style="flex:${extra}"></i>` : ""}</div>
+<dl class="sv-dl"><div><dt>Each month</dt><dd>${kes(c.month)}</dd></div>${c.dep ? `<div><dt>To move in</dt><dd>${kes(c.movein)}</dd></div>` : ""}</dl>
+<p class="sv-key"><span class="k r">Rent ${num(c.rent)}</span>${(c.parts || []).map(([t, v]) => `<span class="k x">${esc(t)} ${num(v)}</span>`).join("")}</p>
+<p class="sv-fine">${extra ? "" : "No other monthly charges listed. Ask about water, garbage and service charge. "}${c.dep ? `Moving in means the first month plus a ${c.dep}-month deposit.` : "Deposit not stated. Ask before you view."}</p>`;
+  }
+  if (c.kind === "stay") return `<dl class="sv-dl"><div><dt>Per night</dt><dd>${kes(c.night)}</dd></div>${c.nights > 1 ? `<div><dt>Shortest stay, ${c.nights} nights</dt><dd>${kes(c.total)}</dd></div>` : ""}</dl>`;
+  return `<dl class="sv-dl"><div><dt>Asking price</dt><dd>${kes(x.price)}</dd></div></dl><p class="sv-fine">Do a land and title search before you pay anything.</p>`;
+}
+// Removes a saved home; true when the server confirms it is no longer saved.
+const unsave = async (id) => { const r = await fetch("/favourite", { method: "POST", body: new URLSearchParams({ listing: id }), headers: { "x-fetch": "1" }, credentials: "same-origin" }).catch(() => null); if (!r || !r.ok) return false; const d = await r.json().catch(() => ({})); return d.saved === false; };
+const DEAL = { rent: "For rent", sale: "For sale", stay: "BnB" };
 async function saved(m, q, el) {
   el.innerHTML = `${top("<h1>Saved</h1>")}<div class="sec"><div class="grid">${skeleton(4)}</div></div>`;
   const me = await needLogin(el, "Saved"); if (!me) return;
-  const draw = () => { const items = (S.me && S.me.saved) || []; el.innerHTML = `${top(`<h1>Saved</h1>`)}<div class="sec">${items.length ? `<div class="grid">${items.map(cardHtml).join("")}</div>` : `<div class="empty">${ic("heart")}<b>No saved properties yet</b>Tap the heart on any property to keep it here.<br><br><a class="btn" href="/m/search">Search properties</a></div>`}</div>`; };
+  let filt = "", sort = "";
+  const draw = () => {
+    const items = (S.me && S.me.saved) || [], open = items.filter((x) => !x.gone), gone = items.filter((x) => x.gone);
+    if (!items.length) {
+      el.innerHTML = `${top("<h1>Saved</h1>")}<div class="sec"><div class="empty">${ic("heart")}<b>No saved homes yet</b>Tap the heart on any home and it appears here with its full monthly cost, so you can compare before you book viewings.<br><br><a class="btn" href="/m/search">Find homes</a></div></div>`;
+      return;
+    }
+    const counts = ["rent", "sale", "stay"].map((d) => [d, open.filter((x) => x.deal === d).length]).filter(([, n]) => n);
+    let list = open.filter((x) => !filt || x.deal === filt);
+    if (sort) list = [...list].sort((a, b) => (sort === "low" ? 1 : -1) * ((a.cost?.sort || a.price) - (b.cost?.sort || b.price)));
+    el.innerHTML = `${top(`<h1>Saved</h1><span class="small muted">${open.length} to compare</span>`, true)}
+${open.length > 1 ? `<div class="chips sv-chips">${counts.length > 1 ? `<button class="chip${filt ? "" : " on"}" data-f="">All ${open.length}</button>${counts.map(([d, n]) => `<button class="chip${filt === d ? " on" : ""}" data-f="${d}">${DEAL[d]} ${n}</button>`).join("")}` : ""}
+<button class="chip" id="svs">${ic("sort")}<span>${sort === "low" ? "Lowest cost" : sort === "high" ? "Highest cost" : "Newest"}</span></button></div>` : ""}
+<div class="sec sv-list">${list.map((x) => `<article class="sv" data-id="${x.id}"><a class="sv-ph" href="/m/p/${x.id}">${x.photo ? `<img src="${x.photo}" alt="" loading="lazy" decoding="async">` : `<span class="noph">No photo</span>`}<span class="sv-tag">${DEAL[x.deal] || ""}</span></a>
+<div class="sv-b"><a class="sv-t" href="/m/p/${x.id}">${esc(x.title)}</a><span class="sv-w">${esc(typeLine(x))} in ${esc(x.where)}</span>
+<div class="sv-cost">${costHtml(x)}</div>
+${x.deal === "stay" ? "" : `<p class="sv-fee${x.fee ? "" : " free"}">${x.fee ? `Viewing fee ${kes(x.fee)}` : "Free viewing"}</p>`}
+<div class="sv-act"><a class="btn" href="/m/p/${x.id}">${x.deal === "stay" ? "Ask about dates" : "Book a viewing"}</a><button class="btn ghost" data-rm="${x.id}">Remove</button></div></div></article>`).join("")}</div>
+${gone.length ? `<div class="sec"><div class="mh">No longer available</div>${gone.map((x) => `<div class="sv-gone">${x.photo ? `<img src="${x.photo}" alt="" loading="lazy">` : `<span class="noph"></span>`}<div><b>${esc(x.title)}</b><span class="small muted">${x.taken ? "Let or sold" : "Taken down"} · ${esc(x.where)}</span><a href="/m/search?deal=${x.deal}" class="small">Find similar</a></div><button class="ib" data-rm="${x.id}" aria-label="Remove">${ic("close")}</button></div>`).join("")}</div>` : ""}`;
+    $$("[data-f]", el).forEach((b) => b.onclick = () => { filt = b.dataset.f; draw(); });
+    if ($("#svs", el)) $("#svs", el).onclick = () => { sort = sort === "" ? "low" : sort === "low" ? "high" : ""; draw(); };
+    $$("[data-rm]", el).forEach((b) => b.onclick = async () => {
+      const id = +b.dataset.rm, keep = S.me.saved;
+      S.me.saved = keep.filter((x) => x.id !== id); S.saved.delete(id); draw();
+      const ok = await unsave(id);
+      if (ok === false) { S.me.saved = keep; S.saved.add(id); draw(); toast("Could not remove. Check your connection."); return; }
+      toast("Removed from Saved");
+    });
+  };
   draw();
   const before = JSON.stringify(S.me.saved);
   await loadMe(true);
@@ -601,6 +668,20 @@ ${S.me.mine.map((l) => `<a class="mine" href="/m/p/${l.id}">${l.photo ? `<img sr
 <p class="small muted" style="margin-top:14px">To edit, renew or mark a property as let, use <a href="/account">your account page</a>.</p></div>`;
 }
 
+// Account updates: approvals, listings going live, viewing requests. Opening the list marks them seen.
+const NOTE_IC = { ok: "check", warn: "flag", info: "bell" };
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString("en-KE", { day: "numeric", month: "short" }); };
+async function notesScreen(m, q, el) {
+  const me = await needLogin(el, "Notifications"); if (!me) return;
+  el.innerHTML = `${top(`<a class="ib" href="/m/account" aria-label="Back">${ic("back")}</a><h1>Notifications</h1>`)}<div class="pad" id="nts"><div class="empty">Loading…</div></div>`;
+  const d = await apiNet("/m/api/notifications").catch(() => null);
+  const box = $("#nts", el);
+  if (!d || !d.items) { box.innerHTML = `<div class="empty">Could not load your notifications. Check your connection.</div>`; return; }
+  box.innerHTML = d.items.length ? `<ul class="nts">${d.items.map((n) => `<li class="nt nt-${esc(n.kind)}${n.seen ? "" : " new"}"><a href="${esc(n.url || "/m/account")}"><span class="nt-ic">${ic(NOTE_IC[n.kind] || "bell")}</span><span class="nt-tx"><b>${esc(n.title)}</b>${n.body ? `<span>${esc(n.body)}</span>` : ""}<small>${ago(n.at)}${n.seen ? "" : " · <i>New</i>"}</small></span></a></li>`).join("")}</ul>`
+    : `<div class="empty">${ic("bell")}<b>No notifications yet</b>We will tell you here when an application is reviewed, a listing goes live or someone asks for a viewing.</div>`;
+  if (d.unseen) { await send("/m/api/notifications", {}).catch(() => {}); if (S.me) S.me.notes = 0; badge(); }
+}
+
 async function account(m, q, el) {
   // Draw at once from what we already know, then check for changes once and redraw only if something changed.
   if (S.me !== undefined && !q.has("_fresh")) {
@@ -620,13 +701,35 @@ ${item("/budget-planner", "wallet", "Budget planner")}${item("/#moving-calculato
     return;
   }
   const u = me.user, unread = me.unread ?? me.inbox.filter((x) => x.unread).length;
-  el.innerHTML = `${top("<h1>Account</h1>")}<div class="pad">
-<div class="hello"><div class="av">${esc(u.first[0] || "?")}</div><div><b>${esc(u.name)}</b>${u.verified ? `<span class="bdg ver">✓ Identity verified</span>` : ""}<span class="small muted">${esc(u.email)}</span></div></div>
-<div class="mh">My activity</div><div class="menu">
-${item("/m/mine", "home", "My listings", me.mine.length ? `<span class="n">${me.mine.length}</span>` : "")}${item("/m/saved", "heart", "Saved properties", me.saved.length ? `<span class="n">${me.saved.length}</span>` : "")}
-${item("/m/inbox", "msg", "Inbox", unread ? `<span class="n">${unread}</span>` : "")}${item("/m/recent", "clock", "Recently viewed")}</div>
+  const RN = { tenant: "Looking for a home", landlord: "Landlord", host: "BnB host", agent: "Agent", mover: "Mover" };
+  const ini = (String(u.name || "?").trim().split(/\s+/).filter(Boolean).map((w, k, a) => (k === 0 || k === a.length - 1 ? w[0] : "")).join("") || "?").toUpperCase().slice(0, 2);
+  const vw = me.viewings || { count: 0, waiting: 0 }, roles = u.roles || [u.role], lister = me.mine.length || roles.some((r) => ["landlord", "host", "agent"].includes(r));
+  const live = me.mine.filter((x) => x.status === "live").length, review = me.mine.filter((x) => x.status === "pending").length;
+  const open = (me.saved || []).filter((x) => !x.gone), rents = open.filter((x) => x.deal === "rent").map((x) => x.cost?.month || x.price);
+  const todo = [
+    ...(me.setup || []).map((t) => `<a href="${t.href}">${esc(t.text)}${ic("chev", "chev")}</a>`),
+    vw.waiting ? `<a href="/account#viewings">${vw.waiting === 1 ? "One viewing request is" : vw.waiting + " viewing requests are"} waiting for your reply${ic("chev", "chev")}</a>` : "",
+    unread ? `<a href="/m/inbox">${unread === 1 ? "One new message" : unread + " new messages"} in your inbox${ic("chev", "chev")}</a>` : "",
+    roles.includes("tenant") && !(me.saved || []).length ? `<a href="/m/search">Save homes while you search to compare their full cost${ic("chev", "chev")}</a>` : "",
+  ].filter(Boolean);
+  const tile = (href, icon, t, n, sub, hot) => `<a class="ov-t${hot ? " hot" : ""}" href="${href}">${ic(icon)}<b>${n}</b><span class="ov-l">${t}</span><span class="ov-s">${sub}</span></a>`;
+  const tiles = [
+    tile("/m/saved", "heart", "Saved", open.length, rents.length ? `From ${kes(Math.min(...rents))}/mo` : open.length ? "Ready to compare" : "Nothing saved yet"),
+    tile("/account#viewings", "clock", "Viewings", vw.count || 0, vw.waiting ? `${vw.waiting} need a reply` : vw.next ? "Next one booked" : "None booked", vw.waiting),
+    tile("/m/inbox", "msg", "Messages", me.inbox.length + (me.sent || []).length, unread ? `${unread} new` : "All read", unread),
+    tile("/account#alerts", "bell", "Alerts", me.alerts || 0, me.alerts ? "We tell you about new homes" : "Get told about new homes"),
+    lister ? tile("/m/mine", "home", u.role === "host" ? "My BnBs" : "My listings", me.mine.length, me.mine.length ? `${live} live · ${review} in review` : "Post your first") : "",
+  ].join("");
+  const recentSaved = open.slice(0, 6).map((x) => `<a class="ov-home" href="/m/p/${x.id}">${x.photo ? `<img src="${x.photo}" alt="" loading="lazy">` : `<span class="noph"></span>`}<b>${esc(x.title)}</b><small>${kes(x.cost?.month || x.price)}${x.deal === "rent" ? "/mo" : x.deal === "stay" ? "/night" : ""}</small></a>`).join("");
+  el.innerHTML = `${top(`<h1>Account</h1>${bell()}`)}<div class="pad">
+<div class="hello"><div class="av">${esc(ini)}</div><div><b>${esc(u.name)}</b>${u.verified ? `<span class="bdg ver">✓ Identity verified</span>` : ""}<span class="small muted">${esc(u.email)}</span>
+<span class="ov-roles">${roles.map((r) => `<span${r === u.role ? ' class="on"' : ""}>${RN[r] || r}</span>`).join("")}</span></div></div>
+<div class="ov-todo${todo.length ? "" : " done"}"><b>${todo.length ? "Needs your attention" : "You are all caught up"}</b>${todo.join("")}</div>
+<div class="ov-tiles">${tiles}</div>
+${recentSaved ? `<div class="sec-h"><h2>Recently saved</h2><a href="/m/saved">See all</a></div><div class="ov-homes">${recentSaved}</div>` : ""}
+<div class="mh">More</div><div class="menu">${item("/m/recent", "clock", "Recently viewed")}${item("/account#profile", "user", "Profile, password and roles")}</div>
 ${services}
-<div class="mh">Settings</div><div class="menu">${P.PushNotifications && S.push ? `<button id="pn-on">${ic("bell")}<span>Notifications for messages and new homes</span><span class="small muted" id="pn-st" style="margin-left:auto">Turn on</span></button>` : ""}${item("/account", "cog", "Profile and settings")}${u.admin ? item("/admin", "shield", "Admin panel") : ""}<button id="lo">${ic("out")}<span>Sign out</span></button></div></div>`;
+<div class="mh">Settings</div><div class="menu">${P.PushNotifications && S.push ? `<button id="pn-on">${ic("bell")}<span>Notifications for messages and new homes</span><span class="small muted" id="pn-st" style="margin-left:auto">Turn on</span></button>` : ""}${item("/account", "cog", "Account on the website")}${u.admin ? item("/admin", "shield", "Admin panel") : ""}<button id="lo">${ic("out")}<span>Sign out</span></button></div></div>`;
   if ($("#pn-on", el)) {
     P.PushNotifications.checkPermissions().then((p) => { if (p.receive === "granted") $("#pn-st", el).textContent = "On"; }).catch(() => {});
     $("#pn-on", el).onclick = async () => { const ok = await enablePush(true); $("#pn-st", el).textContent = ok ? "On" : "Off"; toast(ok ? "Notifications are on" : "Notifications are off. You can turn them on in your phone's settings."); };
@@ -643,7 +746,7 @@ async function auth(kind, q) {
 ${login ? "" : `<label class="f"><span>Full name</span><input name="name" autocomplete="name" required></label>`}
 <label class="f"><span>Email</span><input name="email" type="email" autocomplete="email" inputmode="email" required></label>
 ${login ? "" : `<label class="f"><span>Phone (M-Pesa number)</span><input name="phone" type="tel" autocomplete="tel" placeholder="07XX XXX XXX" required></label>
-<label class="f"><span>I am</span><select name="role"><option value="tenant">Looking for a home</option><option value="landlord">A landlord or owner</option><option value="agent">An estate agent</option><option value="mover">A moving company</option></select></label>`}
+<fieldset class="rolef"><span>I am (tick all that apply)</span>${[["tenant", "Looking for a home"], ["landlord", "A landlord or owner"], ["host", "A BnB host"], ["agent", "An estate agent"], ["mover", "A moving company"]].map(([v, t], i) => `<label class="chk"><input type="checkbox" name="roles" value="${v}"${i ? "" : " checked"}> <span>${t}</span></label>`).join("")}</fieldset>`}
 <label class="f"><span>Password</span><input name="password" type="password" autocomplete="${login ? "current-password" : "new-password"}" minlength="8" required>${login ? "" : "<small>At least 8 characters.</small>"}</label>
 ${login ? "" : `<label class="chk"><input type="checkbox" id="terms"> <span>I agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy notice</a>.</span></label>`}
 <button class="btn wide" id="ab">${login ? "Sign in" : "Create account"}</button>
@@ -653,6 +756,14 @@ ${login ? `<p class="muted small" style="text-align:center"><a href="/forgot">Fo
   loadMe().then(() => { if (S.google) { $("#gwrap", el).hidden = false; if (q.get("google")) googleSignIn(next); } });
   if (q.get("err") === "expired") { $("#ae", el).textContent = "That Google sign-in took too long. Please try again."; $("#ae", el).hidden = false; }
   $("#gbtn", el).onclick = () => googleSignIn(next);
+  { const pw = $('input[name="password"]', el), eb = document.createElement("button");
+    const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const OFF = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.5M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg>';
+    const w = document.createElement("span"); w.className = "pw"; pw.before(w); w.append(pw, eb);
+    eb.type = "button"; eb.className = "pw-eye"; eb.innerHTML = EYE; eb.setAttribute("aria-label", "Show password");
+    eb.onclick = () => { const s = pw.type === "password"; pw.type = s ? "text" : "password"; eb.innerHTML = s ? OFF : EYE; eb.setAttribute("aria-label", s ? "Hide password" : "Show password"); pw.focus(); }; }
+  // Create account stays off until the terms box is ticked.
+  if (!login) { const t = $("#terms", el), ab = $("#ab", el); ab.disabled = true; t.onchange = () => { ab.disabled = !t.checked; }; }
   $("#af", el).onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target), err = $("#ae", el), b = $("#ab", el);
@@ -732,8 +843,23 @@ async function shrink(file) {
 }
 async function post(m, q, el) {
   const me = await needLogin(el, "Post a property"); if (!me) return;
+  // Only approved landlords, hosts and agents may post (the website checks this too).
+  const can = me.canPost || { home: true, stay: true, agent: true };
+  if (!can.home && !can.stay) {
+    const rs = me.roleState || {};
+    const row = (r, t, d) => { const s = rs[r] || "none"; return `<div class="ap-r"><div><b>${t}</b><span class="ap-t ap-${s}">${{ pending: "Waiting for review", rejected: "Not approved", revoked: "Removed", suspended: "Suspended", none: "Not applied", approved: "Approved" }[s] || s}</span></div><p>${d}</p>${s === "pending" ? `<p class="small muted">We usually reply within one working day.</p>` : `<a class="btn wide" href="${r === "agent" ? "/agents/join" : "/apply?role=" + r}">${s === "none" ? "Apply" : "Apply again"}</a>`}</div>`; };
+    el.innerHTML = `${top("<h1>Post a property</h1>")}<div class="pad"><h2 class="ap-h">Get approved to list</h2>
+<p class="muted">To keep scammers off Plug wa Keja, only people we have checked can post. Send your ID and proof that you own or manage the place. We review it, usually within one working day.</p>
+${row("landlord", "Landlord", "Homes to rent or sell. Owners and caretakers.")}${row("host", "BnB host", "Furnished places guests book by the night.")}${row("agent", "Estate agent", "Registered agents with an EARB number.")}
+<p class="small muted">Looking for a home? You can search, save, message and book viewings without approval.</p></div>`;
+    return;
+  }
   await loadLocs();
   let step = +(q.get("step") || 1);
+  if (draft.deal === "stay" && !can.stay) draft.deal = "rent";
+  if (draft.deal !== "stay" && !can.home) draft.deal = "stay";
+  if (draft.lister === "agent" && !can.agent) draft.lister = "owner";
+  if (draft.lister !== "agent" && can.agent && !(me.user.roles || []).includes("landlord") && draft.deal !== "stay") draft.lister = "agent";
   const busy = () => draft.photos.length || draft.video || draft.title || draft.location_id || draft.description;
   if (busy() && Date.now() - draft.at > 3 * 3600000) resetDraft();
   if (!busy()) step = 1;
@@ -744,10 +870,11 @@ async function post(m, q, el) {
   const paint = (error = "") => {
     const D = draft;
     let body = "";
-    if (step === 1) body = `${busy() ? `<div class="ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span>You are continuing an unfinished post${D.photos.length ? ` with ${D.photos.length} photo${D.photos.length > 1 ? "s" : ""}` : ""}.</span><button type="button" class="btn ghost" id="pfresh" style="height:36px;flex:0 0 auto">Start a new post</button></div>` : ""}<div class="f"><span>I want to</span><div class="seg" id="pdeal"><button type="button" data-v="rent" class="${D.deal === "rent" ? "on" : ""}">Rent it out</button><button type="button" data-v="sale" class="${D.deal === "sale" ? "on" : ""}">Sell it</button><button type="button" data-v="stay" class="${D.deal === "stay" ? "on" : ""}">BnB</button></div>
+    if (step === 1) body = `${busy() ? `<div class="ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span>You are continuing an unfinished post${D.photos.length ? ` with ${D.photos.length} photo${D.photos.length > 1 ? "s" : ""}` : ""}.</span><button type="button" class="btn ghost" id="pfresh" style="height:36px;flex:0 0 auto">Start a new post</button></div>` : ""}<div class="f"><span>I want to</span><div class="seg" id="pdeal">${can.home ? `<button type="button" data-v="rent" class="${D.deal === "rent" ? "on" : ""}">Rent it out</button><button type="button" data-v="sale" class="${D.deal === "sale" ? "on" : ""}">Sell it</button>` : ""}${can.stay ? `<button type="button" data-v="stay" class="${D.deal === "stay" ? "on" : ""}">BnB</button>` : ""}</div>
+${!can.home ? `<p class="small muted">To post homes to rent or sell, <a href="/apply?role=landlord">apply to list</a>.</p>` : !can.stay ? `<p class="small muted">To post BnBs, <a href="/apply?role=host">apply to host</a>.</p>` : ""}
 ${D.deal === "stay" ? `<p class="small muted" style="margin-top:-6px">A BnB: a furnished place guests book by the night. Hosts complete a quick ID check before the place goes live.</p>` : ""}</div>
 <div class="f"><span>Property type</span><div class="pick" id="ptype">${types.map((t) => `<button type="button" data-v="${t.s}" class="${D.type === t.s ? "on" : ""}">${ic(TI[t.s] || "home")}${esc(t.one)}</button>`).join("")}</div></div>
-<label class="f"><span>I am the</span><select id="plister"><option value="owner"${D.lister === "owner" ? " selected" : ""}>Owner</option><option value="caretaker"${D.lister === "caretaker" ? " selected" : ""}>Caretaker</option><option value="tenant"${D.lister === "tenant" ? " selected" : ""}>Tenant moving out</option><option value="agent"${D.lister === "agent" ? " selected" : ""}>Registered estate agent</option></select></label>`;
+<label class="f"><span>I am the</span><select id="plister">${can.home && !(can.agent && !me.user.roles?.includes("landlord")) || D.deal === "stay" ? `<option value="owner"${D.lister === "owner" ? " selected" : ""}>Owner</option><option value="caretaker"${D.lister === "caretaker" ? " selected" : ""}>Caretaker</option><option value="tenant"${D.lister === "tenant" ? " selected" : ""}>Tenant moving out</option>` : ""}${can.agent && D.deal !== "stay" ? `<option value="agent"${D.lister === "agent" ? " selected" : ""}>Registered estate agent</option>` : ""}</select></label>`;
     if (step === 2) body = `<div class="f"><span>Where is the property?</span><button type="button" class="chip" id="ploc" style="width:100%;height:48px;border-radius:10px;justify-content:flex-start">${ic("pin")}${esc(D.locName || "Choose estate or area")}</button><small>Choose the estate. Your exact address is never shown publicly.</small></div>`;
     if (step === 3) body = `<label class="f"><span>Title</span><input id="ptitle" maxlength="90" value="${esc(D.title)}" placeholder="e.g. Spacious 2 bedroom with parking"></label>
 <label class="f"><span>${D.deal === "rent" ? "Monthly rent (KES)" : D.deal === "stay" ? "Price per night (KES)" : "Price (KES)"}</span><input id="pprice" inputmode="numeric" value="${esc(D.price)}" placeholder="e.g. 35000"></label>
