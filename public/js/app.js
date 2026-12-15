@@ -600,3 +600,46 @@ document.querySelectorAll("form").forEach((f) => {
     render();
   });
 })();
+
+// Buttons say what is happening while a form is sent ("Signing in…", "Saving…") and cannot be pressed twice.
+// A button can name its own words with data-busy. Forms that send themselves (they call preventDefault) are left alone.
+(() => {
+  const WORDS = [[/^sign in/i, "Signing in…"], [/^(create|sign up|join)/i, "Creating your account…"], [/^(save|update|set|change)/i, "Saving…"],
+    [/^(send|submit|request|reply|report|share)/i, "Sending…"], [/^(post|publish|list)/i, "Posting…"], [/^delete/i, "Deleting…"],
+    [/^approve/i, "Approving…"], [/^reject/i, "Rejecting…"], [/^(remove|revoke|suspend)/i, "Removing…"], [/^apply/i, "Applying…"],
+    [/^(make a backup|back up)/i, "Making the backup…"], [/^restore/i, "Restoring…"], [/^renew/i, "Renewing…"],
+    [/^sign out/i, "Signing out…"], [/^verify/i, "Checking…"], [/^download/i, "Preparing the download…"]];
+  const label = (b) => b.dataset.busy || (WORDS.find(([re]) => re.test(b.textContent.trim())) || [, "Please wait…"])[1];
+  const idle = (b) => {
+    if (!b.classList.contains("is-busy")) return;
+    b.innerHTML = b.dataset.idle; b.classList.remove("is-busy"); b.removeAttribute("aria-busy"); b.disabled = false;
+  };
+  const busy = (b, text) => {
+    if (!b || b.classList.contains("is-busy")) return;
+    b.dataset.idle = b.innerHTML; b.classList.add("is-busy"); b.setAttribute("aria-busy", "true");
+    b.innerHTML = `<span class="spin" aria-hidden="true"></span> ${text}`;
+    // Disabled a moment later, so the button's own name and value are still sent with the form.
+    setTimeout(() => { b.disabled = true; }, 0);
+    // A download or a slow page can leave the form in place: give the button back after a while.
+    setTimeout(() => idle(b), 20000);
+  };
+  const free = (f) => f.removeAttribute("data-sending");
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (e.defaultPrevented || f.method === "get" || f.hasAttribute("data-nobusy")) return;
+    if (f.hasAttribute("data-sending")) { e.preventDefault(); return; }
+    f.setAttribute("data-sending", "1"); setTimeout(() => free(f), 20000);
+    const b = e.submitter && e.submitter.tagName === "BUTTON" ? e.submitter : f.querySelector("button[type=submit], button:not([type])");
+    if (b) busy(b, label(b));
+  });
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest('a[href^="/auth/google"]');
+    if (a && !e.ctrlKey && !e.metaKey) busy(a, "Opening Google…");
+  });
+  // Coming back with the Back button shows the page as it was left: give the buttons back.
+  addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    document.querySelectorAll(".is-busy").forEach(idle);
+    document.querySelectorAll("form[data-sending]").forEach(free);
+  });
+})();

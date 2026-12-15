@@ -769,7 +769,7 @@ ${login ? `<p class="muted small" style="text-align:center"><a href="/forgot">Fo
     const f = new FormData(e.target), err = $("#ae", el), b = $("#ab", el);
     if (!login && !$("#terms", el).checked) { err.textContent = "Please agree to the terms and privacy notice."; err.hidden = false; return; }
     f.set("next", "/m/account");
-    b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+    b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + (login ? "Signing in…" : "Creating your account…");
     const r = await send(login ? "/login" : "/signup", f).catch(() => null);
     b.disabled = false; b.textContent = login ? "Sign in" : "Create account";
     if (!r) { err.textContent = "No connection. Try again."; err.hidden = false; return; }
@@ -939,7 +939,7 @@ ${D.video ? `<div class="pvid"><video src="${D.video.url}" controls playsinline 
     if (D.consent) f.append("consent", "1");
     D.photos.forEach((p) => f.append("photos", p.file));
     if (D.video) { f.append("video", D.video.file); f.append("video_secs", String(Math.round(D.video.secs || 0))); }
-    const b = $("#pn", el); b.disabled = true; b.innerHTML = '<span class="spin"></span>' + (D.video ? ' Uploading video…' : '');
+    const b = $("#pn", el); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + (D.video ? 'Uploading video…' : 'Posting…');
     const r = await send("/post", f).catch(() => null);
     if (r && r.ok && r.url.startsWith("/add-phone")) { location.href = r.url; return; }
     if (r && r.ok && r.url.startsWith("/host/verify")) { resetDraft(); location.href = r.url; return; }

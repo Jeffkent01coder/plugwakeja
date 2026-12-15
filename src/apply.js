@@ -243,7 +243,7 @@ export async function rolloutTab(c) {
 ${Object.entries(r.byRole).map(([k, n]) => `<div><b>${n}</b><span>lose ${esc(label(k).toLowerCase().replace("bnb", "BnB"))}</span></div>`).join("")}</div>
 ${r.affected ? `<table class="tbl"><thead><tr><th>Account</th><th>Would lose</th><th>Live or waiting listings</th></tr></thead><tbody>${rows}</tbody></table>${r.affected > r.sample.length ? `<p class="small muted">Showing the first ${r.sample.length} of ${r.affected}.</p>` : ""}` : empty("No account would lose a role.")}
 <form method="post" class="form" style="margin-top:16px"><input type="hidden" name="act" value="apply"><label class="chk"><input type="checkbox" name="sure" value="1" required> I have reviewed the list above</label>
-<button class="btn btn-sun">Switch on the roles change</button></form>`;
+<button class="btn btn-sun" data-busy="Switching on the roles change…">Switch on the roles change</button></form>`;
 }
 export async function rolloutAct(c, f, log) {
   if (f.get("act") !== "apply" || !f.get("sure")) return redirect("/admin/roles");
