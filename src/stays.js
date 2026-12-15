@@ -1,4 +1,4 @@
-import { addRoles } from "./roles.js";
+import { rolesOf } from "./roles.js";
 // Short stays: ID check for hosts. A short-stay listing cannot go live until its host has passed the
 // Didit identity check. Uses the same Didit
 // workflow as agents; the result always comes from Didit with our key, never from the browser.
@@ -32,8 +32,9 @@ export async function hostRefresh(c, userId) {
 export async function hostVerify(c) {
   const { db, user } = c;
   if (!user) return redirect("/login?next=/host/verify");
+  // Hosting needs an approved host application first (apply.js); the admin's review includes the ID check.
+  if (!rolesOf(user).includes("host") && !user.admin) return redirect("/apply?role=host");
   if (c.req.method === "POST") {
-    await addRoles(db, user, ["host"]);
     if (await identityApproved(db, user.id)) return redirect("/host/verify");
     if (!ready(c)) return redirect("/host/verify?off=1");
     const r = await fetch(DIDIT, { method: "POST", headers: { "x-api-key": c.env.DIDIT_API_KEY, "content-type": "application/json" },

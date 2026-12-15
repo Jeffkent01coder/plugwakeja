@@ -8,12 +8,12 @@ import { redirect } from "./auth.js";
 export const ROLE_INFO = {
   tenant: { label: "Tenant", choice: "I am looking for a home", desc: "Search, save homes, message listers and book viewings.",
     head: "Find your next home", lead: "A free account lets you save homes, message listers and book viewings." },
-  landlord: { label: "Landlord", choice: "I have a home to rent or sell", desc: "Owners, caretakers and tenants moving out. Listing is free.",
-    head: "List your home for free", lead: "Create your account, then post your home in four short steps. We check every listing before it goes live.",
-    steps: ["Create account", "Post your home", "We review it"], start: "/post" },
-  host: { label: "BnB host", choice: "I host a BnB or short stay", desc: "List furnished places guests book by the night. Hosts pass a quick ID check.",
-    head: "Host your BnB on Plug wa Keja", lead: "Create your account, post your place, then complete a two-minute ID check before it goes live.",
-    steps: ["Create account", "Post your BnB", "ID check"], start: "/post?deal=stay" },
+  landlord: { label: "Landlord", choice: "I have a home to rent or sell", desc: "Owners and caretakers. We check your ID and ownership before you can list. Listing is free.",
+    head: "List your home for free", lead: "Create your account, then send your ID and proof that you own or manage the home. Once we approve you, you can post.",
+    steps: ["Create account", "Verify your ID", "Post your home"], start: "/apply?role=landlord" },
+  host: { label: "BnB host", choice: "I host a BnB or short stay", desc: "Furnished places guests book by the night. We check your ID before you can list.",
+    head: "Host your BnB on Plug wa Keja", lead: "Create your account, then send your ID and proof you may host the place. Once we approve you, you can post your BnB.",
+    steps: ["Create account", "Verify your ID", "Post your BnB"], start: "/apply?role=host" },
   agent: { label: "Agent", choice: "I am an estate agent", desc: "Get verified, list homes and receive client requests.",
     head: "Join as a verified agent", lead: "Create your account, then send your agent details for review. Verified agents get a badge and client requests.",
     steps: ["Create account", "Agent details", "We verify you"], start: "/agents/join" },
@@ -22,6 +22,8 @@ export const ROLE_INFO = {
     steps: ["Create account", "Company details", "We verify you"], start: "/movers/join" },
 };
 export const ROLE_KEYS = Object.keys(ROLE_INFO);
+// Every role except tenant is granted only after an admin approves the user's application.
+export const NEEDS_OK = ["landlord", "host", "agent", "mover"];
 const PRIORITY = ["agent", "host", "landlord", "mover", "tenant"];
 
 // Clean a list of role names from a form or query string. Keeps the fixed order, drops unknown names.
@@ -49,6 +51,14 @@ export async function addRoles(db, u, add) {
   if (next.join(",") !== String(u.roles || "")) await db.run("UPDATE users SET roles=? WHERE id=?", next.join(","), u.id);
   u.roles = next.join(",");
   return next;
+}
+// Take a role away (for example when an agent is suspended). Tenant always stays.
+export async function removeRole(db, userId, role) {
+  const u = await db.one("SELECT id, role, roles FROM users WHERE id=?", userId);
+  if (!u || role === "tenant") return;
+  const next = rolesOf(u).filter((r) => r !== role);
+  if (!next.includes("tenant")) next.unshift("tenant");
+  await db.run("UPDATE users SET roles=?, role=? WHERE id=?", cleanRoles(next).join(","), next.includes(u.role) ? u.role : "tenant", userId);
 }
 // Replace a user's roles (at least one is kept). The active role moves if it was removed.
 export async function setRoles(db, u, list) {

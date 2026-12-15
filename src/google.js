@@ -115,11 +115,12 @@ export async function addPhone(c) {
     const roles = cleanRoles(f.getAll("roles"));
     if (phone) {
       await db.run("UPDATE users SET phone=? WHERE id=?", phone, user.id);
-      if (roles.length) await setRoles(db, user, roles);
+      // Only "looking for a home" is granted now; other roles are wishes that lead to their application.
+      if (roles.length) await db.run("UPDATE users SET wants=? WHERE id=?", roles.join(","), user.id);
       const start = roles.length && next === "/account" ? ROLE_INFO[primaryRole(roles)].start : "";
       return redirect(start || next);
     }
-    err = "Please enter a Kenyan mobile number, for example 0712 345 678.";
+    err = "Please enter a 10-digit Kenyan mobile number, for example 0712 345 678.";
   }
   const body = `<div class="wrap narrow"><h1>${c.url.searchParams.get("new") ? "Welcome to Plug wa Keja" : "Add your phone number"}</h1>
 <p class="muted">Listers and agents reply to you by phone or WhatsApp. Your number is only shown to people you contact, never publicly.</p>

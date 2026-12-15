@@ -2,6 +2,7 @@ import { PUBLIC_STAY } from "./stays.js";
 // Tenant features: scrolling feed, saved homes, saved searches with alerts, viewing bookings, budget planner page.
 import { page, card, esc, kes, ago, empty, plural, listingUrl, SITE, LISTER, AMENITY, HOME_TYPES, TYPE_ONE } from "./ui.js";
 import { pushTo } from "./push.js";
+import { notify } from "./notify.js";
 import { html, json, redirect } from "./auth.js";
 import { send } from "./mail.js";
 import { parseSearch, searchPath, searchWhere, LIST_COLS, plannerHtml } from "./pages.js";
@@ -138,7 +139,7 @@ export async function bookViewing(c) {
   if ((await db.one("SELECT COUNT(*) AS n FROM viewings WHERE user_id=? AND created>?", user.id, Date.now() - DAY)).n >= 10) return redirect(listingUrl(l) + "?busy=1");
   await db.run("UPDATE viewings SET status='cancelled' WHERE listing_id=? AND user_id=? AND status IN ('requested','confirmed')", id, user.id);
   await db.run("INSERT INTO viewings (listing_id,user_id,to_user,day,slot,status,created) VALUES (?,?,?,?,?,'requested',?)", id, user.id, l.host, day, slot, Date.now());
-  c.ctx.waitUntil(pushTo(c, l.host, { title: "New viewing request", body: `${user.name.split(" ")[0]} wants to view "${l.title}" on ${day}.`, url: "/account" }));
+  await notify(c, l.host, { title: "New viewing request", body: `${user.name.split(" ")[0]} wants to view "${l.title}" on ${day}.`, url: "/account#viewings" });
   await db.run("INSERT OR IGNORE INTO favourites (user_id,listing_id) VALUES (?,?)", user.id, id);
   const host = await db.one("SELECT email,name FROM users WHERE id=?", l.host);
   if (host) send(c, { to: host.email, subject: `Viewing request: ${l.title}`, title: "Someone wants to view your listing",
@@ -178,7 +179,7 @@ export async function viewingsSection(c) {
 <span class="small ${v.status === "confirmed" ? "" : "muted"}">${VSTATE[v.status] || v.status}${mine ? "" : ` · ${esc(v.name)} · <a href="tel:+${v.phone}">+${v.phone}</a>`}</span></div>
 <form method="post" action="/viewing-action" class="row-a"><input type="hidden" name="id" value="${v.id}">${mine ? (["requested", "confirmed"].includes(v.status) ? `<button class="btn btn-ghost sm" name="act" value="cancel">Cancel</button>` : "")
     : (v.status === "requested" ? `<button class="btn btn-sun sm" name="act" value="confirm">Confirm</button><button class="btn btn-ghost sm" name="act" value="decline">Decline</button>` : "")}</form></div>`;
-  return { waiting: inc.filter((v) => v.status === "requested").length, html: `<section id="viewings" class="sec"><h2>Viewings</h2>
+  return { waiting: inc.filter((v) => v.status === "requested").length, count: inc.length + out.length, next: [...inc, ...out].filter((v) => v.status === "confirmed").sort((a, b) => (a.day > b.day ? 1 : -1))[0] || null, html: `<section id="viewings" class="sec"><h2>Viewings</h2>
 ${inc.length ? `<h3>People coming to view</h3><div class="rows">${inc.map((v) => row(v, false)).join("")}</div>` : ""}
 ${out.length ? `<h3>Viewings you booked</h3><div class="rows">${out.map((v) => row(v, true)).join("")}</div>` : ""}
 ${!inc.length && !out.length ? empty("No viewings yet. Book one from any listing.") : ""}</section>` };

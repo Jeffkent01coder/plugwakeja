@@ -155,7 +155,7 @@ ${field("Link to the post or profile (optional)", `<input name="link" type="url"
 <div class="f2">${field("Area of the house", `<select name="location_id"><option value="">Not sure</option>${lo}</select>`)}${field("Amount lost (KES)", `<input name="amount" inputmode="numeric" placeholder="0 if you did not pay">`)}</div>
 ${field("When it happened", `<input name="happened" type="date">`)}
 ${field("Your story", `<textarea name="story" rows="8" required maxlength="5000" placeholder="How you found the house, what they said, what you paid and what happened after. Stick to the facts."></textarea>`, "No home addresses, ID numbers or family details.")}
-${field("Screenshots (up to 3)", `<input type="file" name="evidence" accept="image/*" multiple>`, "M-Pesa messages, chats or the advert. Only our review team sees them; they help us approve your story faster.")}
+${field("Screenshots (up to 3)", `<input type="file" name="evidence" accept="image/*" multiple data-up data-max="3" data-shrink data-max-mb="1.9">`, "M-Pesa messages, chats or the advert. Only our review team sees them; they help us approve your story faster.")}
 <label class="chk"><input type="checkbox" name="show_name" value="1"> Show my first name on the story (otherwise it says “Anonymous”)</label>
 <label class="chk"><input type="checkbox" name="truth" value="1" required> My story is true. I understand false stories get my account closed.</label>
 <button class="btn btn-sun wide">Send for review</button></form>${RULES}</div>`;

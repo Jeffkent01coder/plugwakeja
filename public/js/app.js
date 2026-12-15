@@ -232,7 +232,7 @@ const PAL = document.documentElement.classList.contains("pal-coast") ? { c: "#1D
     const val = (n) => { const e = form.elements[n]; return e ? (e.selectedOptions ? e.selectedOptions[0].textContent.trim() : e.value) : ""; };
     const summary = () => {
       const price = +String(form.price.value).replace(/\D/g, "") || 0, rent = form.deal.value === "rent";
-      const rows = [["Photos", ($("#preview").children.length || 0) + " added"], ["Listed by", form.querySelector("[name=lister]:checked").nextElementSibling.textContent],
+      const rows = [["Photos", ($("#photoin")?.files.length || 0) + " added"], ["Listed by", form.querySelector("[name=lister]:checked").nextElementSibling.textContent],
         ["Home", val("type") + (rent ? " for rent" : " for sale")], ["Price", "KES " + price.toLocaleString("en-KE") + (rent ? " a month" : "")],
         ...(rent ? [["Deposit", val("deposit")]] : []), ["Area", val("location_id")], ["Title", form.title.value], ["Features", $$("[name=amen]:checked", form).length + " selected"]];
       sum.innerHTML = "<b>Check your listing</b>";
@@ -258,35 +258,13 @@ const PAL = document.documentElement.classList.contains("pal-coast") ? { c: "#1D
     back.hidden = true; $("#st-fill").style.width = 100 / total + "%";
   }
 
-  // Shrink photos in the browser before upload (max 1600 px, JPEG ~80%).
-  const input = $("#photoin"), prev = $("#preview");
-  let ready = [];
-  const shrink = (file) => new Promise((res) => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const cv = document.createElement("canvas");
-      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-      cv.toBlob((b) => res(b || file), "image/jpeg", 0.8);
-      URL.revokeObjectURL(img.src);
-    };
-    img.onerror = () => res(file);
-    img.src = URL.createObjectURL(file);
-  });
-  input && input.addEventListener("change", async () => {
-    prev.innerHTML = "<p class='small muted'>Preparing photos…</p>";
-    ready = await Promise.all([...input.files].slice(0, 12).map(shrink));
-    prev.innerHTML = "";
-    ready.forEach((b) => { const i = new Image(); i.src = URL.createObjectURL(b); prev.append(i); });
-  });
+  // Photos are previewed and shrunk by the shared uploader (data-up) below; this only sends the form with a progress label.
+  const input = $("#photoin");
   form.addEventListener("submit", async (e) => {
-    if (!ready.length || !form.checkValidity()) return;
+    if (!input || !input.files.length || !form.checkValidity()) return;
     e.preventDefault();
     const btn = $("#postbtn"); btn.disabled = true; btn.textContent = "Uploading…";
     const fd = new FormData(form);
-    fd.delete("photos");
-    ready.forEach((b, i) => fd.append("photos", b, `photo${i}.jpg`));
     try {
       const r = await fetch(form.action, { method: "POST", body: fd });
       if (r.redirected) location.href = r.url;
@@ -421,24 +399,204 @@ upd()})();
   });
 })();
 
-// Property video: check the length and size before uploading.
+// Forms with a required tick box (terms, "this listing is real", "my story is true"): keep the
+// submit button off until every such box is ticked. Step buttons (type="button") are left alone.
+document.querySelectorAll("form").forEach((f) => {
+  const boxes = [...f.querySelectorAll('input[type="checkbox"][required]')];
+  if (!boxes.length) return;
+  const btns = [...f.querySelectorAll('button:not([type="button"]), input[type="submit"]')];
+  const sync = () => { const ok = boxes.every((b) => b.checked); btns.forEach((b) => { b.disabled = !ok; }); };
+  f.addEventListener("change", sync);
+  sync();
+});
+
+// Saved homes: filter by kind, sort by real cost, and remove with an undo.
+(() => {
+  const sec = document.querySelector(".sv-sec");
+  if (!sec) return;
+  const grid = sec.querySelector(".sv-grid");
+  const cards = () => [...sec.querySelectorAll(".sv")];
+  sec.querySelectorAll(".sv-filt button").forEach((b) => b.addEventListener("click", () => {
+    sec.querySelectorAll(".sv-filt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    cards().forEach((c) => { c.hidden = !!b.dataset.f && c.dataset.deal !== b.dataset.f; });
+  }));
+  const sort = sec.querySelector(".sv-sort select");
+  if (sort && grid) sort.addEventListener("change", () => {
+    const k = sort.value, by = (c) => (k ? +c.dataset.cost : +c.dataset.i);
+    cards().sort((a, b) => (k === "high" ? by(b) - by(a) : by(a) - by(b))).forEach((c) => grid.appendChild(c));
+  });
+  const post = (form) => fetch("/favourite", { method: "POST", body: new FormData(form), headers: { "x-fetch": "1" }, credentials: "same-origin" }).then((r) => r.ok);
+  sec.addEventListener("submit", async (e) => {
+    const form = e.target.closest(".sv-rm");
+    if (!form) return;
+    e.preventDefault();
+    const box = form.closest(".sv, .sv-gone-r");
+    if (!(await post(form).catch(() => false))) return form.submit();
+    if (box.matches(".sv-gone-r")) { box.remove(); return; }
+    const keep = box.innerHTML, title = box.querySelector("h3")?.textContent || "Home";
+    box.innerHTML = `<p class="sv-undo"><span>Removed “${title.replace(/[<>&]/g, "")}” from saved homes.</span><button type="button">Undo</button></p>`;
+    box.querySelector(".sv-undo button").addEventListener("click", async () => { if (await post(form).catch(() => false)) box.innerHTML = keep; });
+  });
+})();
+
+// Profile menu: close on outside click or Escape.
+(function () {
+  var me = document.getElementById("me");
+  if (!me) return;
+  var btn = me.querySelector(".me-btn");
+  function close() { me.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); }
+  document.addEventListener("click", function (e) { if (!me.contains(e.target)) close(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && me.classList.contains("open")) { close(); btn.focus(); } });
+})();
+
+// Show / hide password: an eye button inside every password field.
+(function () {
+  var EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.5M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg>';
+  document.querySelectorAll('input[type="password"]').forEach(function (inp) {
+    if (inp.closest(".pw")) return;
+    var wrap = document.createElement("span"); wrap.className = "pw";
+    inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "pw-eye"; b.innerHTML = EYE;
+    b.setAttribute("aria-label", "Show password"); b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", function () {
+      var show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.innerHTML = show ? OFF : EYE;
+      b.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      b.setAttribute("aria-pressed", String(show));
+      inp.focus({ preventScroll: true });
+    });
+    // Never submit the password while it is showing as plain text in a saved form.
+    if (inp.form) inp.form.addEventListener("submit", function () { inp.type = "password"; });
+    wrap.appendChild(b);
+  });
+})();
+
+// Account page: tabs show one section at a time instead of one long page.
+(function () {
+  var acc = document.querySelector(".acc"), tabs = acc && acc.querySelectorAll(".acc-tabs a[data-tab]");
+  if (!tabs || !tabs.length) return;
+  var top = document.querySelector("header.top");
+  function setTop() { if (top) document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px"); }
+  setTop(); addEventListener("resize", setTop);
+  var ids = [].map.call(tabs, function (a) { return a.dataset.tab; });
+  function pick(id) { return ids.indexOf(id) >= 0 ? id : (id === "roles" ? "profile" : ids[0]); }
+  function show(id, scroll) {
+    id = pick(id);
+    acc.classList.add("tabbed");
+    ids.forEach(function (k) { var s = document.getElementById(k); if (s) s.classList.toggle("on", k === id); });
+    acc.classList.toggle("on-overview", id === "overview");
+    tabs.forEach(function (a) { if (a.dataset.tab === id) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); } else a.removeAttribute("aria-current"); });
+    if (scroll) { var bar = acc.querySelector(".acc-tabs"); var y = bar.getBoundingClientRect().top + scrollY - (top ? top.offsetHeight : 0); if (scrollY > y) scrollTo({ top: y }); }
+  }
+  tabs.forEach(function (a) {
+    a.addEventListener("click", function (e) { e.preventDefault(); history.replaceState(null, "", "#" + a.dataset.tab); show(a.dataset.tab, true); });
+  });
+  acc.addEventListener("click", function (e) { var g = e.target.closest("[data-go]"); if (!g) return; e.preventDefault(); history.replaceState(null, "", "#" + g.dataset.go); show(g.dataset.go, true); });
+  addEventListener("hashchange", function () { show(location.hash.slice(1), true); });
+  show(location.hash.slice(1), false);
+  if (location.hash) scrollTo({ top: 0 });
+})();
+
+// File uploads: show what was chosen (photo thumbnails, PDF badge, video player) with Remove, before anything is sent.
+// Turn it on with data-up on an <input type="file">. Options:
+//   multiple + data-max="12"  a grid you can add to and remove from; data-cover marks the first as the cover
+//   data-shrink               photos are shrunk on the device (max 1600 px, JPEG) before upload
+//   data-max-mb="1.9"         larger files are refused with a clear message
+//   data-max-secs="90" data-secs-into="id"  videos longer than this are refused; the length goes into that hidden field
 ;(() => {
-  const inp = document.getElementById("videoin"), secs = document.getElementById("videosecs"), note = document.getElementById("videonote");
-  if (!inp) return;
-  const MAX_S = 90, MAX_B = 25 * 1024 * 1024;
-  const say = (t, bad) => { note.hidden = !t; note.textContent = t; note.className = "small" + (bad ? " note note-warn" : " muted"); };
-  inp.addEventListener("change", () => {
-    const f = inp.files[0]; secs.value = ""; say("");
-    if (!f) return;
-    if (f.size > MAX_B) { inp.value = ""; return say(`This video is ${(f.size / 1048576).toFixed(0)} MB. Please use one under 25 MB (about a minute of phone video), or trim it first.`, true); }
-    const v = document.createElement("video"); v.preload = "metadata";
-    v.onloadedmetadata = () => {
-      URL.revokeObjectURL(v.src);
-      const d = Math.round(v.duration || 0); secs.value = d || "";
-      if (d > MAX_S) { inp.value = ""; secs.value = ""; return say(`This video is ${d} seconds long. Please keep it under ${MAX_S} seconds.`, true); }
-      say(`Video ready: ${d ? d + " seconds, " : ""}${(f.size / 1048576).toFixed(1)} MB. It uploads when you submit.`);
+  const inputs = document.querySelectorAll('input[type="file"][data-up]');
+  if (!inputs.length) return;
+  const canSet = (() => { try { return !!new DataTransfer().files; } catch { return false; } })();
+  const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const shrink = (file) => new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(img.src);
+      cv.toBlob((b) => res(b && b.size < file.size ? new File([b], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : file), "image/jpeg", 0.8);
     };
-    v.onerror = () => say(`Video ready: ${(f.size / 1048576).toFixed(1)} MB. It uploads when you submit.`);
+    img.onerror = () => { URL.revokeObjectURL(img.src); res(file); };
+    img.src = URL.createObjectURL(file);
+  });
+  const seconds = (f) => new Promise((res) => {
+    const v = document.createElement("video"); v.preload = "metadata";
+    v.onloadedmetadata = () => { URL.revokeObjectURL(v.src); res(Math.round(v.duration || 0)); };
+    v.onerror = () => { URL.revokeObjectURL(v.src); res(0); };
     v.src = URL.createObjectURL(f);
+  });
+  const UP = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const X = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+
+  inputs.forEach((inp) => {
+    const multi = inp.multiple, max = multi ? +inp.dataset.max || 12 : 1, maxB = (+inp.dataset.maxMb || 0) * 1048576, maxS = +inp.dataset.maxSecs || 0;
+    const secsInto = inp.dataset.secsInto && document.getElementById(inp.dataset.secsInto);
+    const isVideo = /video/.test(inp.accept), allowsPdf = /pdf/.test(inp.accept);
+    const what = isVideo ? "video" : allowsPdf ? "photo or PDF" : multi ? "photos" : "photo";
+    const okType = (f) => (isVideo ? /^video\//.test(f.type) : /^image\//.test(f.type) || (allowsPdf && f.type === "application/pdf"));
+    // A <label class="f"> around the field would make every click open the file picker, so it becomes a <div>.
+    const outer = inp.closest("label.f");
+    if (outer) { const d = document.createElement("div"); d.className = outer.className; while (outer.firstChild) d.append(outer.firstChild); outer.replaceWith(d); }
+    const wrap = document.createElement("div");
+    wrap.className = "up" + (multi ? " up-multi" : "");
+    inp.before(wrap);
+    const limit = [maxB ? "up to " + (+inp.dataset.maxMb) + " MB" : "", maxS ? maxS + " seconds max" : ""].filter(Boolean).join(" · ");
+    wrap.innerHTML = `<label class="up-box"><span class="up-empty">${UP}<b class="up-cta"></b><small>or drag ${multi ? "them" : "it"} here${limit ? " · " + limit : ""}</small></span></label><div class="up-list"></div><p class="up-err" role="alert" hidden></p>`;
+    const box = wrap.querySelector(".up-box"), list = wrap.querySelector(".up-list"), err = wrap.querySelector(".up-err"), cta = wrap.querySelector(".up-cta");
+    box.prepend(inp); inp.classList.add("up-in");
+    let files = [], urls = [], busy = false;
+
+    const sync = () => { if (!canSet) return; const d = new DataTransfer(); files.forEach((f) => d.items.add(f)); inp.files = d.files; };
+    const say = (m) => { err.hidden = !m; err.textContent = m || ""; };
+    const render = () => {
+      urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
+      const media = (f) => {
+        if (/^image\//.test(f.type)) { const u = URL.createObjectURL(f); urls.push(u); return `<img src="${u}" alt="">`; }
+        if (/^video\//.test(f.type)) { const u = URL.createObjectURL(f); urls.push(u); return `<video src="${u}" controls playsinline preload="metadata" muted></video>`; }
+        return '<span class="up-pdf">PDF</span>';
+      };
+      list.innerHTML = multi
+        ? (files.length ? `<div class="up-grid">${files.map((f, i) => `<div class="up-tile">${media(f)}${i === 0 && inp.dataset.cover !== undefined ? '<span class="up-cover">Cover</span>' : ""}<button type="button" class="up-x" data-i="${i}" aria-label="Remove ${esc(f.name)}">${X}</button></div>`).join("")}</div><p class="up-count">${files.length} of ${max}${inp.dataset.cover !== undefined && files.length > 1 ? " · the first one is the cover" : ""}</p>` : "")
+        : files.map((f, i) => `<div class="up-row${/^video\//.test(f.type) ? " up-vid" : ""}"><span class="up-thumb">${media(f)}</span><span class="up-meta"><b>${esc(f.name)}</b><small>${size(f.size)}${f.secs ? " · " + f.secs + " seconds" : ""}</small></span><button type="button" class="up-rm" data-i="${i}">Remove</button></div>`).join("");
+      wrap.classList.toggle("has", files.length > 0);
+      box.hidden = multi && files.length >= max;
+      cta.textContent = busy ? "Preparing…" : multi ? (files.length ? `Add more ${what}` : `Add ${what}`) : files.length ? `Choose a different ${what}` : `Choose a ${what}`;
+    };
+    const take = async (picked) => {
+      if (!picked.length) return;
+      say(""); busy = true; render();
+      const bad = [];
+      const room = max - (multi ? files.length : 0);
+      if (multi && picked.length > room) { const n = picked.length - room; bad.push(`You can add up to ${max}, so ${n === 1 ? "1 was" : n + " were"} left out.`); }
+      const keep = [];
+      for (const f0 of picked.slice(0, Math.max(0, room))) {
+        if (!okType(f0)) { bad.push(`${f0.name} is not a ${what}.`); continue; }
+        let f = f0;
+        if (inp.dataset.shrink !== undefined && /^image\//.test(f.type) && f.size > 600000) f = await shrink(f);
+        if (maxB && f.size > maxB) { bad.push(`${f.name} is ${size(f.size)}. It must be under ${inp.dataset.maxMb} MB.`); continue; }
+        if (isVideo) { const s = await seconds(f); if (maxS && s > maxS) { bad.push(`This video is ${s} seconds long. Please keep it under ${maxS} seconds, or trim it first.`); continue; } f.secs = s; }
+        keep.push(f);
+      }
+      files = multi ? files.concat(keep) : keep.length ? keep : files;
+      if (secsInto) secsInto.value = files[0]?.secs || "";
+      busy = false; sync(); render(); say(bad.join(" "));
+      inp.dispatchEvent(new CustomEvent("up:change", { bubbles: true, detail: { files } }));
+    };
+    inp.addEventListener("change", () => { const picked = [...inp.files]; if (!canSet) { files = picked; render(); return; } sync(); take(picked); });
+    list.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-i]"); if (!b) return;
+      files.splice(+b.dataset.i, 1); if (secsInto && !files.length) secsInto.value = "";
+      sync(); render(); say(""); inp.focus();
+      inp.dispatchEvent(new CustomEvent("up:change", { bubbles: true, detail: { files } }));
+    });
+    ["dragenter", "dragover"].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.remove("over"); }));
+    box.addEventListener("drop", (e) => { const p = [...(e.dataTransfer?.files || [])]; if (p.length && canSet) take(multi ? p : p.slice(0, 1)); });
+    render();
   });
 })();

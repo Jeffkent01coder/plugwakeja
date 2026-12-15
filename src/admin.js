@@ -11,9 +11,12 @@ import { send } from "./mail.js";
 import * as J from "./jobs.js";
 import { notifyMatches } from "./tenant.js";
 import * as BA from "./backup-admin.js";
+import * as AP from "./apply.js";
+import { notify } from "./notify.js";
+import { addRoles, removeRole } from "./roles.js";
 
 const CLAIM_HASH = "2bb86d708648b3a1aa4ebc6376dc3170a4df6209d927402c5e0c160c83cb4f2e";
-const TABS = [["", "Overview"], ["listings", "Listings"], ["agents", "Agents"], ["jobs", "Agent jobs"], ["movers", "Movers"], ["users", "Users"], ["identity", "Identity checks"], ["mulika", "Mulika Mwizi"], ["reports", "Reports & messages"], ["locations", "Locations"], ["team", "Team"], ["settings", "Settings"], ["backups", "Backups"]];
+const TABS = [["", "Overview"], ["applications", "Applications"], ["roles", "Roles change"], ["listings", "Listings"], ["agents", "Agents"], ["jobs", "Agent jobs"], ["movers", "Movers"], ["users", "Users"], ["identity", "Identity checks"], ["mulika", "Mulika Mwizi"], ["reports", "Reports & messages"], ["locations", "Locations"], ["team", "Team"], ["settings", "Settings"], ["backups", "Backups"]];
 
 export async function claim(c) {
   if (!c.user) return redirect("/login?next=/admin/claim");
@@ -29,8 +32,16 @@ export async function claim(c) {
   return html(page({ title: "Admin access", user: c.user, noindex: true, body: `<div class="wrap narrow"><h1>Claim admin access</h1><form method="post" class="form">${field("Admin key", `<input name="key" type="password" required autocomplete="off">`)}<button class="btn">Continue</button></form></div>` }));
 }
 
-const shell = (c, tab, inner) => html(page({ title: "Admin", user: c.user, noindex: true, body: `<div class="wrap admin"><h1>Admin panel</h1>
-<nav class="tabs">${TABS.map(([k, t]) => `<a href="/admin${k ? "/" + k : ""}"${k === tab ? ' aria-current="true"' : ""}>${t}</a>`).join("")}</nav>${inner}</div>` }));
+// Red counters on the tabs that have work waiting.
+const WAITING = { applications: "SELECT COUNT(*) AS n FROM role_apps WHERE status='pending'", listings: "SELECT COUNT(*) AS n FROM listings WHERE status='pending'",
+  agents: "SELECT COUNT(*) AS n FROM agents WHERE status='pending'", movers: "SELECT COUNT(*) AS n FROM movers WHERE status='pending'", reports: "SELECT COUNT(*) AS n FROM reports WHERE status='open'" };
+async function shell(c, tab, inner) {
+  const wait = {};
+  for (const [k, q] of Object.entries(WAITING)) wait[k] = (await c.db.one(q).catch(() => null))?.n || 0;
+  const tabs = TABS.map(([k, t]) => `<a href="/admin${k ? "/" + k : ""}"${k === tab ? ' aria-current="true"' : ""}>${t}${wait[k] ? `<span class="adm-n" aria-label="${wait[k]} waiting">${wait[k] > 99 ? "99+" : wait[k]}</span>` : ""}</a>`).join("");
+  return html(page({ title: "Admin", user: c.user, noindex: true, body: `<div class="wrap admin"><h1>Admin panel</h1>
+<nav class="tabs">${tabs}</nav>${inner}</div>` }));
+}
 
 const actBtn = (target, act, label, extra = "", cls = "btn btn-ghost sm") => `<button class="${cls}" name="act" value="${act}"${extra}>${label}</button>`;
 
@@ -40,6 +51,8 @@ export async function admin(c, tab) {
   if (!user.admin) return null;
   if (tab === "backups") return c.req.method === "POST" ? BA.backupsAct(c, shell) : BA.backupsTab(c, shell, BA.doneMsg[c.url.searchParams.get("done")] || "");
   if (c.req.method === "POST") return act(c, tab);
+  if (tab === "applications") return shell(c, tab, await AP.adminTab(c));
+  if (tab === "roles") return shell(c, tab, await AP.rolloutTab(c));
   const q = c.url.searchParams;
   const now = Date.now();
 
@@ -48,6 +61,7 @@ export async function admin(c, tab) {
     const stats = [
       ["Live listings", await n("SELECT COUNT(*) AS n FROM listings WHERE status='live' AND expires>?", now)],
       ["Waiting for review", await n("SELECT COUNT(*) AS n FROM listings WHERE status='pending'")],
+      ["Applications to list", await n("SELECT COUNT(*) AS n FROM role_apps WHERE status='pending'")],
       ["Users", await n("SELECT COUNT(*) AS n FROM users")],
       ["New users (7 days)", await n("SELECT COUNT(*) AS n FROM users WHERE created>?", now - 7 * 86400000)],
       ["Messages sent (7 days)", await n("SELECT COUNT(*) AS n FROM enquiries WHERE created>?", now - 7 * 86400000)],
@@ -215,6 +229,8 @@ async function act(c, tab) {
   const a = String(f.get("act") || ""), id = +f.get("id") || 0, now = Date.now();
   const log = (what) => db.run("INSERT INTO audit (admin_id,action,target,created) VALUES (?,?,?,?)", user.id, a, what, now);
   if (tab === "identity") return a === "identity-reminder" ? identityReminder(c, id, now) : redirect("/admin/identity");
+  if (tab === "roles") return AP.rolloutAct(c, f, (what) => db.run("INSERT INTO audit (admin_id,action,target,created) VALUES (?,?,?,?)", user.id, "roles change", what, now));
+  if (tab === "applications") return AP.adminAct(c, f, (what) => db.run("INSERT INTO audit (admin_id,action,target,created) VALUES (?,?,?,?)", user.id, a, what, now));
   if (tab === "jobs") { await J.adminAct(c, f); await log(`job #${id}`); }
   if (tab === "listings") {
     const m = { approve: ["UPDATE listings SET status='live', note=NULL, expires=MAX(expires, ?) WHERE id=?", now + 30 * 86400000, id], reject: ["UPDATE listings SET status='rejected', note=? WHERE id=?", String(f.get("note") || "Did not meet our listing rules"), id],
@@ -229,7 +245,8 @@ async function act(c, tab) {
         ? { to: o.email, from: "hello", subject: "Your listing is live on Plug wa Keja", title: "Your listing is live", lines: [`Hello ${o.name.split(" ")[0]}, "${o.title}" has been checked and is now live.`, "Tenants can now find it and message you. We will ask you every 30 days whether it is still available."], cta: ["View your listing", `/listing/${id}`] }
         : { to: o.email, from: "hello", subject: "Your listing needs a change", title: "Your listing was not approved yet", lines: [`Hello ${o.name.split(" ")[0]}, "${o.title}" was not approved.`, `Reason: ${o.note || "It did not meet our listing rules."}`, "You can fix it and send it again."], cta: ["Edit your listing", `/post?edit=${id}`] });
     }
-    if (a === "approve") { await J.listingJob(c, id); await notifyMatches(c, id); const o = await db.one("SELECT user_id, title FROM listings WHERE id=?", id); if (o) c.ctx.waitUntil(pushTo(c, o.user_id, { title: "Your listing is live", body: `"${o.title}" is now live on Plug wa Keja.`, url: `/m/p/${id}` })); }
+    if (a === "approve") { await J.listingJob(c, id); await notifyMatches(c, id); const o = await db.one("SELECT user_id, title FROM listings WHERE id=?", id); if (o) await notify(c, o.user_id, { kind: "ok", title: "Your listing is live", body: `"${o.title}" is now live on Plug wa Keja.`, url: listingUrl({ id, title: o.title }), appUrl: `/m/p/${id}` }); }
+    if (a === "reject") { const o = await db.one("SELECT user_id, title, note FROM listings WHERE id=?", id); if (o) await notify(c, o.user_id, { kind: "warn", title: "Your listing needs a change", body: `"${o.title}": ${o.note || "It did not meet our listing rules."}`, url: `/post?edit=${id}` }); }
     if (a === "delete") { await deleteVideo(db, id); await db.tx([["DELETE FROM photos WHERE listing_id=?", id], ["DELETE FROM listings WHERE id=?", id], ["DELETE FROM favourites WHERE listing_id=?", id]]); }
     await log(`listing #${id}`);
   }
@@ -237,6 +254,13 @@ async function act(c, tab) {
     const s = { approve: "approved", reject: "rejected", suspend: "suspended" }[a];
     if (s) await db.run(`UPDATE ${tab} SET status=? WHERE user_id=?`, s, id);
     if (a === "approve") await db.run("UPDATE users SET verified=1 WHERE id=?", id);
+    // The agent or mover role is granted only when approved, and taken away on reject or suspend.
+    const role = tab === "agents" ? "agent" : "mover";
+    if (a === "approve") { const u = await db.one("SELECT id, role, roles FROM users WHERE id=?", id); if (u) await addRoles(db, u, [role]); }
+    if (a === "reject" || a === "suspend") await removeRole(db, id, role);
+    const what = tab === "agents" ? "agent" : "mover";
+    if (s) await notify(c, id, s === "approved" ? { kind: "ok", title: `You are approved as a ${what}`, body: tab === "agents" ? "Jobs near your areas will be offered to you." : "Moving requests near you will be sent to you.", url: tab === "agents" ? "/agents/jobs" : "/movers/requests" }
+      : { kind: "warn", title: s === "suspended" ? `Your ${what} account is suspended` : `Your ${what} details were not approved`, body: "Contact us if you think this is a mistake.", url: tab === "agents" ? "/agents/join" : "/movers/join" });
     if (a === "approve" && tab === "agents") {
       await J.markFounding(db, id);
       const u = await db.one("SELECT email,name FROM users WHERE id=?", id);

@@ -17,23 +17,39 @@ export async function home(c) {
   const latest = await db.all(`SELECT ${LIST_COLS} FROM listings l JOIN locations loc ON loc.id=l.location_id WHERE ${LIVE} ORDER BY l.featured DESC, l.created DESC LIMIT 8`, now);
   const locs = await db.all("SELECT slug,name,town FROM locations WHERE hidden=0 ORDER BY town='Nairobi' DESC, name");
   const counts = await db.one(`SELECT COUNT(*) AS live FROM listings l WHERE ${LIVE}`, now);
+  const scams = (await db.one("SELECT COUNT(DISTINCT number) AS n FROM scam_reports WHERE status='verified'"))?.n || 0;
   const body = `
 <div class="market-home">
-<section class="wrap property-start" aria-labelledby="property-start-title">
-<h1 id="property-start-title" class="market-visually-hidden">Find a property</h1>
-<form action="/search" method="get" role="search" aria-label="Find a property">
-<div class="property-search-row"><label class="property-search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.2 15.2 4.55 4.55"/></svg><input type="search" name="q" aria-label="Search estate, town or property" placeholder="Search estate, town or property" maxlength="60"></label><button type="submit" class="btn btn-sun">Search</button></div>
-<div class="property-search-options"><label class="property-location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><input name="loc" list="loclist" placeholder="All Kenya" aria-label="Estate or town" autocomplete="off"></label>
-<details class="property-filters"><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4m4 0h8M4 12h9m4 0h3M4 18h2m4 0h10"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg> Filters</summary><div class="property-filter-fields">
-<label class="f"><span>Looking to</span><select name="deal"><option value="rent">Rent</option><option value="sale">Buy</option><option value="stay">Stay</option></select></label>
-<label class="f"><span>Property type</span><select name="type">${opts(TYPES.map(([s,p]) => [s,p]), "houses")}</select></label>
-<label class="f"><span>Bedrooms</span><select name="beds">${opts([["","Any"],["0","Bedsitter / studio"],["1","1"],["2","2"],["3","3"],["4","4 or more"]],"")}</select></label>
-<label class="f"><span>Max budget (KES)</span><input name="max" inputmode="numeric"></label>
-<button class="btn btn-sun" type="submit">Apply filters</button>
-</div></details></div>
+<section class="home-hero" aria-labelledby="hero-title"><div class="wrap hero-in">
+<div class="hero-main">
+<h1 id="hero-title">Find your next home in Kenya, from people we have checked.</h1>
+<p class="hero-lead">Houses, bedsitters, BnBs and land from owners and registered agents. Our team reviews every listing before it goes live, and rentals show water, garbage and service charge up front.</p>
+<form class="hero-search" action="/search" method="get" role="search" aria-label="Find a property">
+<div class="hero-deal" role="radiogroup" aria-label="I want to">${[["rent", "Rent"], ["sale", "Buy"], ["stay", "BnB stay"]].map(([v, t], i) => `<label><input type="radio" name="deal" value="${v}"${i ? "" : " checked"}><span>${t}</span></label>`).join("")}</div>
+<div class="hero-fields"><label class="hero-where"><span>Where</span><input name="loc" list="loclist" placeholder="Estate or town, e.g. Kilimani" autocomplete="off"></label>
+<label class="hero-budget"><span>Max budget (KES)</span><input name="max" inputmode="numeric" placeholder="Any"></label>
+<button class="btn btn-sun hero-go" type="submit">Search homes</button></div>
+<details class="hero-more"><summary>More filters</summary><div class="hero-more-f">
+<label class="f"><span>Property type</span><select name="type">${opts(TYPES.map(([s, p]) => [s, p]), "houses")}</select></label>
+<label class="f"><span>Bedrooms</span><select name="beds">${opts([["", "Any"], ["0", "Bedsitter / studio"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4 or more"]], "")}</select></label></div></details>
 <datalist id="loclist">${locs.map((l) => `<option value="${esc(l.name)}${l.name === l.town ? "" : ", " + esc(l.town)}">`).join("")}</datalist>
 </form>
-<nav class="property-categories" aria-label="Property categories"><a href="/houses-for-rent/"><img src="/img/marketplace/rent.jpg" width="360" height="240" alt="" decoding="async"><span>Rent</span></a><a href="/houses-for-sale/"><img src="/img/marketplace/buy.jpg" width="360" height="240" alt="" decoding="async"><span>Buy</span></a><a href="/land-for-sale/"><img src="/img/marketplace/land.jpg" width="360" height="240" alt="" decoding="async"><span>Land</span></a><a href="/commercial-for-rent/"><img src="/img/marketplace/commercial.jpg" width="360" height="240" alt="" decoding="async"><span>Commercial</span></a><a href="/short-stays/"><img src="/img/marketplace/bnb.jpg" width="360" height="240" alt="" decoding="async"><span>BnB</span></a><a href="/find-an-agent"><img src="/img/marketplace/agents.jpg" width="360" height="240" alt="" decoding="async"><span>Agents</span></a><a href="/moving-request"><img src="/img/marketplace/movers.jpg" width="360" height="240" alt="" decoding="async"><span>Movers</span></a></nav>
+<p class="hero-pop"><span>Popular:</span>${[["kilimani", "Kilimani"], ["ruaka", "Ruaka"], ["westlands", "Westlands"], ["kitengela", "Kitengela"], ["nyali", "Nyali"]].map(([s, n]) => `<a href="/houses-for-rent/${s}/">${n}</a>`).join("")}</p>
+</div>
+<aside class="hero-check" aria-labelledby="hero-check-title">
+<h2 id="hero-check-title">About to pay a deposit or viewing fee?</h2>
+<p>Check the number first. Renters report scammers on Mulika Mwizi, and we verify each report.</p>
+<form action="/mulika-mwizi" method="get" class="hero-check-f"><label class="market-visually-hidden" for="hero-num">Phone, till or paybill number</label><input id="hero-num" name="check" inputmode="tel" placeholder="0712 345 678" required><button class="btn">Check number</button></form>
+${scams ? `<p class="hero-check-n">${scams.toLocaleString("en-KE")} ${scams === 1 ? "number has" : "numbers have"} been reported and verified so far.</p>` : ""}
+</aside>
+</div>
+<ul class="wrap hero-facts">
+<li><b>${counts.live.toLocaleString("en-KE")}</b> ${counts.live === 1 ? "home" : "homes"} listed now</li>
+<li><b>Every listing</b> reviewed before it goes live</li>
+<li><b>BnB hosts</b> pass an ID check</li>
+<li><b>Free</b> to list your home</li>
+</ul>
+<nav class="wrap hero-also" aria-label="More ways to search"><a href="/land-for-sale/">Land for sale</a><a href="/commercial-for-rent/">Offices and shops</a><a href="/find-an-agent">Hire an agent</a><a href="/movers/">Book movers</a></nav>
 </section>
 <section class="wrap hp-sec"><div class="hp-h hp-row"><div><h2>Latest properties</h2></div><a class="hp-more" href="/houses-for-rent/">See all →</a></div>
 ${latest.length ? `<div class="grid" id="feed" data-more="${counts.live > latest.length ? 1 : 0}">${latest.map(card).join("")}</div><p class="feed-end" id="feed-end" hidden>You have seen every home. New ones are added daily.</p>` : `<div class="hp-emptyc"><div><b>Your next home could be the next listing.</b><p>Be among the first landlords and agents to list in your area. It's free.</p></div><a class="btn btn-sun" href="/post">Post a property free</a></div>`}
@@ -59,7 +75,7 @@ ${latestPosts(3).length ? `<section class="wrap hp-sec"><div class="hp-h hp-row"
     { "@context": "https://schema.org", "@type": "WebSite", name: SITE.brand, alternateName: SITE.name, url: c.origin + "/", inLanguage: "en-KE",
       potentialAction: { "@type": "SearchAction", target: `${c.origin}/search?loc={search_term_string}`, "query-input": "required name=search_term_string" } }];
   return page({ body, user, canonical: "/", origin: c.origin, title: "", desc: "Verified houses, apartments, bedsitters and land for rent and sale in Nairobi, Mombasa, Kisumu, Nakuru and across Kenya. Every listing checked. No fake listings.",
-    head: `<link rel="stylesheet" href="/css/property-start.css?v=3"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>` });
+    head: `<link rel="preload" as="image" href="/img/nairobi-hero.webp?v=3" fetchpriority="high"><link rel="stylesheet" href="/css/property-start.css?v=8"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>` });
 }
 
 // The budget planner (homepage and /budget-planner). `full` adds the other-costs inputs.
@@ -410,18 +426,19 @@ const INFO = {
 <p>${SITE.company} is the data controller for House Hunting Kenya and handles personal data under Kenya's Data Protection Act, 2019.</p>
 <h2>What we collect</h2><p>Your name, email, phone number and password (stored scrambled), the listings, photos and messages you post, and for agents and movers the registration details you send for checking. We also keep basic logs to keep the service secure.</p>
 <p><b>Sign in with Google.</b> If you choose it, Google shares your name and email address with us. We do not get your Google password.</p>
-<p><b>Identity checks.</b> Agents and people who list a BnB confirm their identity with Didit, our identity partner. You give your ID document and a selfie to Didit, not to us. We only receive the result (passed or not) and keep a reference to the check.</p>
+<p><b>Applying to list.</b> Before you can list homes or host BnBs, you send us your full name as on your ID, your ID type and number, your KRA PIN (required for landlords), where the place is and how you are connected to it, plus a photo of your ID, a selfie holding it and proof that you own or manage the place (such as a title deed, rates receipt, utility bill or owner's letter). Only our review team can open these documents, and each time they do it is recorded. We delete the documents 90 days after we decide on your application, and straight away if you delete your account. We keep the decision and the details you typed so we can show who is allowed to list.</p>
+<p><b>Identity checks.</b> Some agents and hosts also confirm their identity with Didit, our identity partner. For that check you give your ID document and a selfie to Didit, not to us. We only receive the result (passed or not) and keep a reference to the check.</p>
 <p><b>App notifications.</b> If you allow notifications in the Android app, we keep a notification code for your phone (from Google Firebase Cloud Messaging) so we can tell you about messages, viewing requests and your listings. Turn notifications off in the app or in your phone's settings at any time.</p>
-<p><b>On your phone.</b> The app keeps your recently viewed properties, last search and place names on your phone to make it faster. The app uses the camera only when you choose to take photos of a property you are posting.</p>
-<h2>Why</h2><p>To run your account, show your listings, pass your messages to the person you contact, send the notifications you asked for, check agents, movers and BnB hosts, and stop fraud.</p>
+<p><b>On your phone.</b> The app keeps your recently viewed properties, last search and place names on your phone to make it faster. The app uses the camera only when you choose to take photos of a property you are posting, or a selfie for your application to list.</p>
+<h2>Why</h2><p>To run your account, show your listings, pass your messages to the person you contact, send the notifications you asked for, check landlords, agents, movers and BnB hosts before they can list, and stop fraud.</p>
 <h2>Service providers</h2><p>We use Cloudflare to host the website and store data, Google for sign-in and app notifications, Didit for identity checks and Resend to send emails. They handle data for us only to provide those services.</p>
 <h2>Who sees it</h2><p>Your name is shown on your listings. Your phone number is shown only to signed-in users who open your listing. We do not sell your data.</p>
-<h2>Your rights</h2><p>You can ask to see, correct or delete your data at any time from your account or by emailing <a href="mailto:${SITE.email}">${SITE.email}</a>. Deleting your account removes your listings and photos.</p>`],
+<h2>Your rights</h2><p>You can ask to see, correct or delete your data at any time from your account or by emailing <a href="mailto:${SITE.email}">${SITE.email}</a>. Deleting your account removes your listings and photos, and any ID documents you sent when applying to list.</p>`],
   "delete-account": ["Delete your account", "How to delete your House Hunting Kenya (Plug wa Keja) account and data.", `
 <p class="lead">You can delete your House Hunting Kenya account and data at any time, on the website or in the House Hunting Kenya app.</p>
 <h2>Delete it yourself</h2><ol class="rules"><li>Sign in at <a href="/login?next=/account%23profile">plugwakeja.com/login</a> (or in the app).</li><li>Open <b>My account</b>, then <b>Profile</b>.</li><li>Open <b>Delete my account</b>, type <b>DELETE</b> and confirm.</li></ol>
 <h2>Or ask us</h2><p>Email <a href="mailto:${SITE.email}">${SITE.email}</a> from the email address on your account and ask us to delete it. We do this within 7 days.</p>
-<h2>What is deleted</h2><p>Your account (name, email, phone number, password), your listings and their photos, your saved homes, your app notification codes, and your agent or mover profile are deleted straight away.</p>
+<h2>What is deleted</h2><p>Your account (name, email, phone number, password), your listings and their photos, your saved homes, your app notification codes, your notifications, your agent or mover profile, and your applications to list with the ID photos, selfies and proof documents you sent are deleted straight away.</p>
 <h2>What is kept</h2><p>Messages you already sent stay with the people you sent them to. Stories you shared on Mulika Mwizi stay published as “Anonymous” without your name or contact details; ask us if you want them removed too. Records of admin actions are kept for up to 12 months for security.</p>
 <h2>Delete only some data</h2><p>You can delete any single listing from <b>My account</b>, or email us to remove a specific story, comment or message.</p>`],
   contact: ["Contact us", "Contact Plug wa Keja (House Hunting Kenya) by email or WhatsApp for help with listings, your account, agents, movers or reporting a scam.", `

@@ -46,6 +46,17 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS team_checks (date TEXT, task_id TEXT, done INTEGER DEFAULT 0, note TEXT, at INTEGER, PRIMARY KEY(date, task_id))`,
   `CREATE TABLE IF NOT EXISTS team_days (date TEXT PRIMARY KEY, log TEXT, completed_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)`,
+  // Applications to list (landlord, BnB host): KYC details reviewed by an admin before the role is granted.
+  `CREATE TABLE IF NOT EXISTS role_apps (id INTEGER PRIMARY KEY, user_id INTEGER, role TEXT, status TEXT DEFAULT 'pending', data TEXT, note TEXT, created INTEGER, decided INTEGER, admin_id INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS ix_role_apps ON role_apps(status, created)`,
+  `CREATE INDEX IF NOT EXISTS ix_role_apps_u ON role_apps(user_id, role)`,
+  // ID photos, selfies and proof of ownership. Only admins can open them (/kyc/doc/:id), never cached.
+  `CREATE TABLE IF NOT EXISTS kyc_docs (id INTEGER PRIMARY KEY, app_id INTEGER, kind TEXT, mime TEXT, data BLOB)`,
+  `CREATE INDEX IF NOT EXISTS ix_kyc_docs ON kyc_docs(app_id)`,
+  `CREATE TABLE IF NOT EXISTS password_resets (hash TEXT PRIMARY KEY, user_id INTEGER, created INTEGER, expires INTEGER, used INTEGER DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_password_resets ON password_resets(user_id, created)`,
+  `CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT, title TEXT, body TEXT, url TEXT, app_url TEXT, created INTEGER, seen INTEGER DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_notifications ON notifications(user_id, seen, id)`,
   `CREATE TABLE IF NOT EXISTS saved_searches (id INTEGER PRIMARY KEY, user_id INTEGER, path TEXT, label TEXT, spec TEXT, created INTEGER, last_seen INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_ss ON saved_searches(user_id)`,
   `CREATE TABLE IF NOT EXISTS viewings (id INTEGER PRIMARY KEY, listing_id INTEGER, user_id INTEGER, to_user INTEGER, day TEXT, slot TEXT, status TEXT DEFAULT 'requested', created INTEGER)`,
@@ -85,6 +96,11 @@ export class Database extends DurableObject {
         || CASE WHEN COALESCE(role,'')<>'host' AND EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal='stay') THEN ',host' ELSE '' END
         || CASE WHEN COALESCE(role,'') NOT IN ('landlord','agent') AND EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal<>'stay' AND l.lister IN ('owner','caretaker','tenant')) THEN ',landlord' ELSE '' END
         WHERE roles IS NULL OR roles=''`);
+      // Roles that list or offer services now need an admin's approval (see apply.js). Once, keep only what an
+      // account has already earned: landlord or host if it has posted such a listing, agent or mover if approved.
+      // Everyone can look for a home. Earned landlord and host roles get an approved application on record.
+      try { this.sql.exec("ALTER TABLE users ADD COLUMN wants TEXT"); } catch {}
+      // The roles change (applications to list) is not run here: an admin reviews who it affects and switches it on. See applyRolesChange().
       const n =this.sql.exec("SELECT COUNT(*) AS n FROM locations").one().n;
       if (!n) for (const r of locationRows())
         this.sql.exec("INSERT OR IGNORE INTO locations (slug,name,town,town_slug,county,lat,lng,level) VALUES (?,?,?,?,?,?,?,?)",
@@ -103,6 +119,65 @@ export class Database extends DurableObject {
   // Several writes in one transaction: [[sql, ...params], ...]
   tx(list) {
     return this.ctx.storage.transactionSync(() => list.map(([q, ...p]) => this.run(q, ...p)));
+  }
+
+  // Applications to list, step by step for existing accounts. Until an admin switches this on (Admin, Roles change),
+  // existing accounts keep the roles they ticked themselves; new sign-ups already start as "looking for a home".
+  // Step 1 keeps only roles an account has earned: landlord or host if it has such a listing, agent or mover if approved.
+  // Step 2 keeps hosts who passed the ID check and tells everyone else how to apply for the roles they lost.
+  rolesChangeDone() { return this.sql.exec("SELECT v FROM settings WHERE k='roles_v3'").toArray()[0]?.v || null; }
+  rolesChangeReport() {
+    const earned = `'tenant'
+      || CASE WHEN EXISTS (SELECT 1 FROM listings l WHERE l.user_id=u.id AND l.deal<>'stay' AND l.lister IN ('owner','caretaker','tenant')) OR EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=u.id AND a.role='landlord' AND a.status='approved') THEN ',landlord' ELSE '' END
+      || CASE WHEN EXISTS (SELECT 1 FROM listings l WHERE l.user_id=u.id AND l.deal='stay') OR u.kyc_status='approved' OR EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=u.id AND a.role='host' AND a.status='approved') THEN ',host' ELSE '' END
+      || CASE WHEN EXISTS (SELECT 1 FROM agents a WHERE a.user_id=u.id AND a.status='approved') THEN ',agent' ELSE '' END
+      || CASE WHEN EXISTS (SELECT 1 FROM movers m WHERE m.user_id=u.id AND m.status='approved') THEN ',mover' ELSE '' END`;
+    const rows = this.sql.exec(`SELECT id, name, email, roles, ${earned} AS keep, (SELECT COUNT(*) FROM listings l WHERE l.user_id=u.id AND l.status IN ('live','pending')) AS live
+      FROM users u WHERE banned=0 ORDER BY id`).toArray();
+    const lose = (r) => String(r.roles || "").split(",").filter((x) => x && !String(r.keep).split(",").includes(x));
+    const hit = rows.map((r) => ({ id: r.id, name: r.name, email: r.email, live: r.live, lose: lose(r) })).filter((r) => r.lose.length);
+    const byRole = {};
+    for (const r of hit) for (const x of r.lose) byRole[x] = (byRole[x] || 0) + 1;
+    return { users: rows.length, affected: hit.length, byRole, sample: hit.slice(0, 200), done: this.rolesChangeDone() };
+  }
+  applyRolesChange() {
+    if (this.rolesChangeDone()) return { done: this.rolesChangeDone(), already: true };
+    this.ctx.storage.transactionSync(() => {
+      if (!this.sql.exec("SELECT v FROM settings WHERE k='roles_v2'").toArray().length) {
+        const now = Date.now();
+        this.sql.exec(`UPDATE users SET wants = CASE WHEN COALESCE(wants,'')='' THEN roles ELSE wants END, roles = 'tenant'
+          || CASE WHEN EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal<>'stay' AND l.lister IN ('owner','caretaker','tenant')) OR EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=users.id AND a.role='landlord' AND a.status='approved') THEN ',landlord' ELSE '' END
+          || CASE WHEN EXISTS (SELECT 1 FROM listings l WHERE l.user_id=users.id AND l.deal='stay') OR EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=users.id AND a.role='host' AND a.status='approved') THEN ',host' ELSE '' END
+          || CASE WHEN EXISTS (SELECT 1 FROM agents a WHERE a.user_id=users.id AND a.status='approved') THEN ',agent' ELSE '' END
+          || CASE WHEN EXISTS (SELECT 1 FROM movers m WHERE m.user_id=users.id AND m.status='approved') THEN ',mover' ELSE '' END`);
+        this.sql.exec("UPDATE users SET role='tenant' WHERE ','||roles||',' NOT LIKE '%,'||COALESCE(role,'')||',%'");
+        for (const r of ["landlord", "host"])
+          this.sql.exec(`INSERT INTO role_apps (user_id,role,status,data,note,created,decided) SELECT id,?,'approved','{}','Existing lister',?,? FROM users u WHERE ','||roles||',' LIKE ? AND NOT EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=u.id AND a.role=? AND a.status='approved')`, r, now, now, `%,${r},%`, r);
+        this.sql.exec("INSERT INTO settings (k,v) VALUES ('roles_v2', ?)", String(now));
+      }
+      // Once, right after the step above: hosts who already passed the ID check keep hosting, and everyone who
+      // had asked for a role they no longer hold is told, in their notifications, how to apply for it.
+      if (!this.sql.exec("SELECT v FROM settings WHERE k='roles_v3'").toArray().length) {
+        const now = Date.now();
+        this.sql.exec("UPDATE users SET roles = roles || ',host' WHERE kyc_status='approved' AND ','||roles||',' NOT LIKE '%,host,%'");
+        this.sql.exec(`INSERT INTO role_apps (user_id,role,status,data,note,created,decided) SELECT id,'host','approved','{}','Passed the host ID check before applications began',?,?
+          FROM users u WHERE kyc_status='approved' AND NOT EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=u.id AND a.role='host')`, now, now);
+        const TELL = {
+          landlord: ["Listing homes now needs a quick check", "To keep scammers off Plug wa Keja, landlords now send their ID and proof they own or manage the place before listing. It takes about five minutes.", "/apply?role=landlord"],
+          host: ["Hosting BnBs now needs a quick check", "To keep guests safe, hosts now send their ID and proof they may host the place before posting a BnB. It takes about five minutes.", "/apply?role=host"],
+          agent: ["Send your agent details to start", "Agents get their account once our team has checked their EARB or ID number.", "/agents/join"],
+          mover: ["Send your company details to start", "Movers get their account once our team has checked their company details.", "/movers/join"],
+        };
+        for (const [r, [title, body, url]] of Object.entries(TELL))
+          this.sql.exec(`INSERT INTO notifications (user_id,kind,title,body,url,app_url,created) SELECT id,'info',?,?,?,?,? FROM users u
+            WHERE ','||COALESCE(wants,'')||',' LIKE ? AND ','||roles||',' NOT LIKE ? AND banned=0
+              AND NOT EXISTS (SELECT 1 FROM role_apps a WHERE a.user_id=u.id AND a.role=?)
+              AND NOT EXISTS (SELECT 1 FROM ${r === "agent" ? "agents" : "movers"} x WHERE x.user_id=u.id AND ? IN ('agent','mover'))`,
+            title, body, url, url, now, `%,${r},%`, `%,${r},%`, r, r);
+        this.sql.exec("INSERT INTO settings (k,v) VALUES ('roles_v3', ?)", String(now));
+      }
+    });
+    return { done: this.rolesChangeDone() };
   }
 
   // Backups and restore points (see backup-core.js). Only the worker can call these.
