@@ -1336,3 +1336,9 @@ body>.foot{flex-shrink:0}
 .nt-tx small{color:var(--muted);font-size:.78rem}
 .nt-new{font-style:normal;color:#d7263d;font-weight:700}
 .adm-n{display:inline-block;margin-left:6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d7263d;color:#fff;font-size:.7rem;font-weight:700;line-height:18px;text-align:center;vertical-align:1px}
+
+/* Busy buttons ("Signing in…") */
+.spin{display:inline-block;width:1em;height:1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-.15em;animation:pwk-spin .7s linear infinite}
+@keyframes pwk-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2s}}
+.is-busy{cursor:progress;opacity:.85;pointer-events:none}
